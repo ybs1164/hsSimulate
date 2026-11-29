@@ -85,6 +85,7 @@ export const SOURCE_SCHEMES = {
   constMapFlip: scheme(['f', 'a', 'b'], [pred('Functor', f)], fns(ap(f, a), b, ap(f, b))),
   traceD: scheme(['a'], [], fns(String, a, a)),
   signum: scheme(['a'], [pred('Ring', a)], tfun(a, a)),
+  absN: scheme(['a'], [pred('Ring', a)], tfun(a, a)),
   ...each(['quot', 'rem', 'gcdI', 'lcmI'], scheme(['a'], [pred('EuclideanRing', a)], fns(a, a, a))),
   ...each(['quotRem', 'divMod'], scheme(['a'], [pred('EuclideanRing', a)], fns(a, a, ttuple(a, a)))),
   power: scheme(['a', 'b'], [pred('Ring', a), pred('EuclideanRing', b)], fns(a, b, a)),

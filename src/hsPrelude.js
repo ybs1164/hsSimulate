@@ -23,7 +23,7 @@ export const PRELUDE_FIXITIES = {
 
 // name -> builtin id (its scheme is builtinSchemes[id]).
 const PRELUDE = {
-  '+': 'plus', '-': 'minus', '*': 'times', negate: 'negate', abs: 'abs', signum: 'signum', '/': 'divide',
+  '+': 'plus', '-': 'minus', '*': 'times', negate: 'negate', abs: 'absN', signum: 'signum', '/': 'divide',
   div: 'div', mod: 'mod', quot: 'quot', rem: 'rem', divMod: 'divMod', quotRem: 'quotRem', '^': 'power', '**': 'powerFloat', '^^': 'powerFrac',
   sqrt: 'sqrt', exp: 'expF', log: 'logF', sin: 'sinF', cos: 'cosF', tan: 'tanF', asin: 'asinF', acos: 'acosF', atan: 'atanF',
   sinh: 'sinhF', cosh: 'coshF', tanh: 'tanhF', pi: 'piF', logBase: 'logBaseF', atan2: 'atan2F',

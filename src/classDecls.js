@@ -34,7 +34,7 @@
 import { DeclError, builtinTypeNames, derivedInstances, parseSignature, schemeProblem } from './typeDecls.js'
 import { classArity, classClosure, entails, findInstance, headName, isClass, isUserClass, withDynamicClasses, withDynamicInstances } from './prelude.js'
 import { constructorArity, ftv, pred, scheme, showType, tapp, tcon, tfun, tvar } from './typeSystem.js'
-import { BUILTIN_CLASSES, CLASS_METHODS, minimalProblem } from './classMethods.js'
+import { BUILTIN_CLASSES, CLASS_METHODS, HASKELL_METHODS, minimalProblem } from './classMethods.js'
 import { builtinMethodType, methodTypeAtHead, runtimeInstances } from './instanceTable.js'
 import { preludeTypes } from './library.js'
 
@@ -135,7 +135,7 @@ export function resolveWritten(instances, types, knownClass = isClass) {
     const seen = new Set()
     return (list || []).map((inst) => {
       const r = resolveInstance(cls, classArity(cls), inst, types, seen, knownClass)
-      for (const m of Object.keys(r.methods)) if (r.methods[m] && !CLASS_METHODS[cls].includes(m)) throw new DeclError(`instance ${cls} ${showHead(r.headName)}: ${cls} has no method ${m}`)
+      for (const m of Object.keys(r.methods)) if (r.methods[m] && !CLASS_METHODS[cls].includes(m) && !HASKELL_METHODS[cls]?.includes(m)) throw new DeclError(`instance ${cls} ${showHead(r.headName)}: ${cls} has no method ${m}`)
       return r
     })
   })
@@ -259,7 +259,8 @@ export function writtenInstanceInfo(resolved) {
     }
   }
   for (const w of resolved.written || []) {
-    out[w.key] = { methods: w.methods, methodTypes: Object.fromEntries(CLASS_METHODS[w.cls].map((m) => [m, builtinMethodType(w.cls, m)])) }
+    const extra = (HASKELL_METHODS[w.cls] || []).filter((m) => w.methods[m])
+    out[w.key] = { methods: w.methods, methodTypes: Object.fromEntries([...CLASS_METHODS[w.cls], ...extra].map((m) => [m, builtinMethodType(w.cls, m)])) }
   }
   return out
 }

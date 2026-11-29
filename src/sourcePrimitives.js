@@ -7,7 +7,7 @@
 // `h` is the evaluator's toolkit (see evaluator.js `sourceBuiltinsFor`).
 
 export function sourceBuiltins(h) {
-  const { force, delay, now, list, num, bool, cons, nil, just, nothing, pair, left, right, ordering, unit, fromJsString, jsString, applyValue, invoke, toClass, eqAt, cmpAt, fmapAt, fn, ioAction, fromIntegerVia, listItems, fromItems, takeList, EvalError, appendList, mapList, isData, intOf, intResult, enumValues } = h
+  const { force, delay, now, list, num, bool, cons, nil, just, nothing, pair, left, right, ordering, unit, fromJsString, jsString, applyValue, invoke, toClass, eqAt, cmpAt, fmapAt, fn, ioAction, fromIntegerVia, listItems, fromItems, takeList, EvalError, appendList, mapList, isData, intOf, intResult, enumValues, writtenMethod, minusAt } = h
   const fail = (message) => { throw new EvalError(message) }
   const items = (t) => listItems(t)
   const chars = (t) => jsString(t)
@@ -277,7 +277,19 @@ export function sourceBuiltins(h) {
     constMapFlip: [2, (x, y, [d]) => fmapAt(d, now(fn('constFn', y)), x)],
     traceD: [2, (msg, x) => force(x)],
     // Numbers.
-    signum: [1, (x, [d]) => { const v = force(x); const s = typeof v === 'bigint' ? (v > 0n ? 1 : v < 0n ? -1 : 0) : Math.sign(v); return fromIntegerVia(d, s) }],
+    // Haskell's Num abs/signum: a written instance's own, else by the number's sign.
+    absN: [1, (x, [d]) => {
+      const r = toClass(d, 'Ring')
+      if (writtenMethod(r, 'abs')) return invoke(r, 'abs', [x])
+      const v = force(x)
+      if (typeof v === 'bigint') return v < 0n ? invoke(toClass(d, 'AddGroup'), 'negate', [x]) : v
+      if (typeof v !== 'number') fail(`abs: ${headOf(d.key)}에는 abs가 정의되지 않았습니다.`)
+      return Math.abs(v)
+    }],
+    signum: [1, (x, [d]) => {
+      const r = toClass(d, 'Ring')
+      if (writtenMethod(r, 'signum')) return invoke(r, 'signum', [x])
+      const v = force(x); const s = typeof v === 'bigint' ? (v > 0n ? 1 : v < 0n ? -1 : 0) : Math.sign(v); return fromIntegerVia(d, s) }],
     quot: [2, (x, y, [d]) => quotRemOf(d, x, y)[0]],
     rem: [2, (x, y, [d]) => quotRemOf(d, x, y)[1]],
     quotRem: [2, (x, y, [d]) => { const [q, r] = quotRemOf(d, x, y); return pair(now(q), now(r)) }],
@@ -303,7 +315,7 @@ export function sourceBuiltins(h) {
     gcdI: [2, (x, y, [d]) => intResult(intHead(d), gcdBig(big(force(x)), big(force(y))))],
     lcmI: [2, (x, y, [d]) => { const a = big(force(x)), b = big(force(y)); if (!a || !b) return intResult(intHead(d), 0n); const l = (a * b) / gcdBig(a, b); return intResult(intHead(d), l < 0n ? -l : l) }],
     evenI: [1, (x) => big(force(x)) % 2n === 0n], oddI: [1, (x) => big(force(x)) % 2n !== 0n],
-    subtractN: [2, (x, y, [d]) => invoke(toClass(d, 'AddSemigroup'), 'plus', [y, delay(() => invoke(toClass(d, 'AddGroup'), 'negate', [x]))])],
+    subtractN: [2, (x, y, [d]) => minusAt(d, y, x)],
     // Enum, Bounded, Read (the dictionary names the type).
     succE: [1, (x, [d]) => { const head = headOf(d.key); if (isIntegral(head)) return intResult(head, big(force(x)) + 1n); if (head === 'Double' || head === 'Float') return num(x) + 1; return toEnumAt(d, fromEnumAt(d, force(x)) + 1) }],
     predE: [1, (x, [d]) => { const head = headOf(d.key); if (isIntegral(head)) return intResult(head, big(force(x)) - 1n); if (head === 'Double' || head === 'Float') return num(x) - 1; return toEnumAt(d, fromEnumAt(d, force(x)) - 1) }],
