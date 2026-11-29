@@ -24,7 +24,7 @@
 // Monoid). Superclass evidence lets `{ super: cls, of: e }` reach, say, the
 // AddSemigroup dictionary inside a Ring one.
 import { builtinSchemes } from './builtinSchemes.js'
-import { CLASS_METHODS } from './classMethods.js'
+import { CLASS_METHODS, HASKELL_METHODS } from './classMethods.js'
 import { evidence, listInstances, superclassesOf } from './prelude.js'
 import { applySubst, ftv, instantiate, pred, showType, tapp, tcon, tfun, tvar, unify } from './typeSystem.js'
 
@@ -66,6 +66,10 @@ export function runtimeInstances({ written = {}, schemeOf = () => null } = {}) {
  * class constrains in it, and the further constraints it carries (in order).
  */
 export function builtinMethodType(cls, m) {
+  if (HASKELL_METHODS[cls]?.includes(m)) {
+    const a = tvar('a')
+    return { type: m === 'fromInteger' ? tfun(tcon('Integer'), a) : m === 'minus' ? tfun(a, tfun(a, a)) : tfun(a, a), classVar: 'a', extras: [] }
+  }
   const sch = builtinSchemes[m]
   const classVar = sch.preds.find((p) => p.cls === cls).type.id
   return { type: sch.type, classVar, extras: sch.preds.filter((p) => p.cls !== cls) }

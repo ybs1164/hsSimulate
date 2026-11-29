@@ -47,6 +47,10 @@ const BUILTIN_METHOD_KEYS = {
   Foldable: { foldMap: 'foldMap' },
   Traversable: { traverse: 'traverse' },
 }
+// Haskell's Num, spread over the engine's numeric chain (numericClasses.js):
+// each method → [the engine class that keeps it, its key there].
+const NUM_METHODS = { '+': ['AddSemigroup', 'plus'], '*': ['MulSemigroup', 'times'], negate: ['AddGroup', 'negate'], '-': ['AddGroup', 'minus'], fromInteger: ['Semiring', 'fromInteger'], abs: ['Ring', 'abs'], signum: ['Ring', 'signum'] }
+const NUM_CLASSES = ['AddSemigroup', 'AddMonoid', 'AddCommutativeMonoid', 'AddGroup', 'AddAbelianGroup', 'MulSemigroup', 'MulMonoid', 'Semiring', 'Ring']
 const IGNORED_METHODS = { Monad: ['return', '>>'], Applicative: ['*>'], Functor: ['<$'], Monoid: ['mconcat'] }
 // The engine's own types that Haskell's Prelude doesn't have: a program may declare its own
 // type by that name (`data Color = …`); it's kept as `Color'` inside and shown as written.
@@ -844,7 +848,7 @@ export function checkProgram(inputFiles) {
     function instanceDeclaration(d) {
       const cls = canonicalClass(d.cls)
       const user = classInfo.get(cls)
-      if (!user && !BUILTIN_METHOD_KEYS[cls]) fail(`instance ${d.cls}는 지원하지 않습니다 (Eq, Ord, Show, Semigroup, Monoid, Functor, Applicative, Monad, Foldable, Traversable과 직접 선언한 클래스 지원).`, d.clsSpan, 'support')
+      if (!user && !BUILTIN_METHOD_KEYS[cls] && cls !== 'Ring') fail(`instance ${d.cls}는 지원하지 않습니다 (Eq, Ord, Show, Num, Semigroup, Monoid, Functor, Applicative, Monad, Foldable, Traversable과 직접 선언한 클래스 지원).`, d.clsSpan, 'support')
       // The head: T a b … with distinct variables, [a], (a, b), ().
       const args = []
       let h = d.head
@@ -862,6 +866,7 @@ export function checkProgram(inputFiles) {
         return { cls: p.cls, var: rename.get(p.type.id) }
       })
       const headType = vars.reduce((acc, v) => tapp(acc, tvar(rename.get(v))), tcon(headName))
+      if (cls === 'Ring' && !user) return numInstance(d, headName, headType, vars.length, context)
       const methods = {}
       const methodType = (name, span) => {
         if (user) {
@@ -895,6 +900,59 @@ export function checkProgram(inputFiles) {
       if (user) engineClasses[cls].instances.push(entry)
       else (engineInstances[cls] ||= []).push(entry)
       if (!user) for (const k of Object.keys(methods)) if (!CLASS_METHODS[cls].includes(k)) fail(`${cls}에는 메서드 ${k}이(가) 없습니다.`, d.span, 'names')
+    }
+
+    /**
+     * `instance Num T`: its methods go to the engine classes that keep them
+     * (NUM_METHODS), one written instance per class of the chain up to Ring.
+     * What it leaves out is GHC's default — negate x = 0 - x (when (-) is
+     * given; x - y = x + negate y is the evaluator's), and 0 and 1 are
+     * fromInteger's — or, as GHC does for a missing method without one, an
+     * error when (and if) it runs.
+     */
+    function numInstance(d, headName, headType, arity, context) {
+      const shownHead = headName === 'List' ? '[]' : showHsType(tcon(headName))
+      const label = (name) => `${name} (instance Num ${shownHead})`
+      const instScheme = (type) => scheme(['a', 'b', 'c', 'd'].slice(0, arity), context.map((q) => pred(q.cls, tvar(q.var))), type)
+      const typeOf = (key) => (key === 'fromInteger' ? tfun(tcon('Integer'), headType) : key === 'addZero' || key === 'mulOne' ? headType : ['plus', 'times', 'minus'].includes(key) ? tfun(headType, tfun(headType, headType)) : tfun(headType, headType))
+      const self = pred('Ring', headType)
+      const methods = Object.fromEntries(NUM_CLASSES.map((c) => [c, {}]))
+      const given = new Set()
+      const keyOf = (name) => `${m.name}.$instNum${headName}.${name}`
+      for (const b of bindingsOf(d.decls.filter((x) => x.k === 'fun' || x.k === 'pat'), new Map(), keyOf)) {
+        const at = NUM_METHODS[b.name]
+        if (!at) fail(`Num 클래스에는 메서드 ${b.name}이(가) 없습니다 (+, -, *, negate, abs, signum, fromInteger).`, b.nameSpan, 'names')
+        const g = addGlobal({ key: b.key, name: label(b.name), moduleName: m.name, file, span: b.span, nameSpan: b.nameSpan, sig: { scheme: instScheme(typeOf(at[1])), span: b.span, self }, hidden: true, clauses: b.clauses, instanceMethod: true })
+        g.build = () => b.build(() => new Map(), (key, name, span) => C.ref({ kind: 'global', key, name }, span))
+        methods[at[0]][at[1]] = g.key
+        given.add(b.name)
+      }
+      // The rest, written for it (at the instance declaration).
+      const span = d.span
+      const synth = (cls, key, name, build) => {
+        const g = addGlobal({ key: keyOf(`$${key}`), name: label(name), moduleName: m.name, file, span, nameSpan: d.clsSpan, sig: { scheme: instScheme(typeOf(key)), span, self }, hidden: true, instanceMethod: true })
+        g.build = build
+        methods[cls][key] = g.key
+      }
+      const lit = (n) => C.lit({ type: 'int', value: n, text: String(n) }, span)
+      const missing = (name, params) => () => {
+        const xs = Array.from({ length: params }, (_, i) => newLocal(`x${i}`, span))
+        const body = errorCall(`instance Num ${shownHead}: 메서드 ${name}이(가) 정의되지 않았습니다 (No instance nor default method for class operation ${name})`, span)
+        return xs.length ? C.lam(xs, body, span) : body
+      }
+      if (!given.has('+')) synth('AddSemigroup', 'plus', '+', missing('+', 2))
+      if (!given.has('*')) synth('MulSemigroup', 'times', '*', missing('*', 2))
+      if (!given.has('fromInteger')) synth('Semiring', 'fromInteger', 'fromInteger', missing('fromInteger', 1))
+      if (!given.has('abs')) synth('Ring', 'abs', 'abs', missing('abs', 1))
+      if (!given.has('signum')) synth('Ring', 'signum', 'signum', missing('signum', 1))
+      if (!given.has('negate')) {
+        synth('AddGroup', 'negate', 'negate', given.has('-')
+          ? () => { const x = newLocal('x', span); return C.lam([x], apps(C.ref(builtinRef('minus'), span), [lit(0), C.local(x, span)], span), span) }
+          : missing('negate', 1))
+      }
+      synth('AddMonoid', 'addZero', '0', () => lit(0))
+      synth('MulMonoid', 'mulOne', '1', () => lit(1))
+      for (const c of NUM_CLASSES) (engineInstances[c] ||= []).push({ head: headName, context, methods: methods[c] })
     }
 
     // Exports.

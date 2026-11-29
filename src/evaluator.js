@@ -339,7 +339,7 @@ export function createEvaluator(registry) {
     ifThenElse: [3, (c, a, b) => (bool(c) ? force(a) : force(b))],
 
     // Not methods, but written with them (dictionaries in hand).
-    minus: [2, (x, y, [d]) => invoke(toClass(d, 'AddSemigroup'), 'plus', [x, delay(() => invoke(toClass(d, 'AddGroup'), 'negate', [y]))])], // x + negate y
+    minus: [2, (x, y, [d]) => minusAt(d, x, y)], // x + negate y
     abs: [1, (x, [d]) => (bool(invoke(toClass(d, 'Ord'), 'geq', [x, now(fromIntegerVia(d, 0))])) ? force(x) : invoke(toClass(d, 'AddGroup'), 'negate', [x]))], // select (x >= 0) x (negate x)
     // The numeric conversions, the Haskell Report way (builtinSchemes.js):
     // fromInteger and fromRational aren't methods — ℤ is the initial ring
@@ -626,7 +626,7 @@ export function createEvaluator(registry) {
   }
 
   // Haskell source code's Prelude and base (hsPrelude.js), beyond the app's own.
-  Object.assign(builtins, sourceBuiltins({ force, delay, now, list: (t) => list(t), num, bool, cons, nil, just, nothing, pair, left, right, ordering, unit, fromJsString, jsString: (t) => jsString(t), applyValue: (f, a) => applyValue(f, a), invoke: (...a) => invoke(...a), toClass: (...a) => toClass(...a), eqAt: (...a) => eqAt(...a), cmpAt: (...a) => cmpAt(...a), fmapAt: (...a) => fmapAt(...a), fn: (...a) => fn(...a), ioAction: (...a) => ioAction(...a), fromIntegerVia: (...a) => fromIntegerVia(...a), listItems: (t) => listItems(t), fromItems: (i) => fromItems(i), takeList: (...a) => takeList(...a), EvalError, appendList: (...a) => appendList(...a), mapList: (...a) => mapList(...a), isData, intOf: (t) => force(t), intResult: (head, b) => intResult(head, b), enumValues: (name) => registry.types?.[name]?.constructors.map((c, i) => ({ kind: 'data', type: name, ctor: c.name, ctorIndex: i, args: [] })) }))
+  Object.assign(builtins, sourceBuiltins({ force, delay, now, list: (t) => list(t), num, bool, cons, nil, just, nothing, pair, left, right, ordering, unit, fromJsString, jsString: (t) => jsString(t), applyValue: (f, a) => applyValue(f, a), invoke: (...a) => invoke(...a), toClass: (...a) => toClass(...a), eqAt: (...a) => eqAt(...a), cmpAt: (...a) => cmpAt(...a), fmapAt: (...a) => fmapAt(...a), fn: (...a) => fn(...a), ioAction: (...a) => ioAction(...a), fromIntegerVia: (...a) => fromIntegerVia(...a), listItems: (t) => listItems(t), fromItems: (i) => fromItems(i), takeList: (...a) => takeList(...a), EvalError, appendList: (...a) => appendList(...a), mapList: (...a) => mapList(...a), isData, intOf: (t) => force(t), writtenMethod: (d, m) => writtenMethod(d, m), minusAt: (d, x, y) => minusAt(d, x, y), intResult: (head, b) => intResult(head, b), enumValues: (name) => registry.types?.[name]?.constructors.map((c, i) => ({ kind: 'data', type: name, ctor: c.name, ctorIndex: i, args: [] })) }))
 
   const NO_SUBSCRIPTIONS = { kind: 'closure', callee: '#noSubscriptions', args: [null] }
 
@@ -946,9 +946,25 @@ export function createEvaluator(registry) {
   const fmapAt = (d, f, x) => invoke(toClass(d, 'Functor'), 'fmap', [f, x])
   const field = (d, info, c, i) => dictionary(info.ctors[c].ev[i], { ctx: d.sub, self: d })
 
+  /** Whether dictionary `d` is a hand-written instance giving method `m` itself. */
+  function writtenMethod(d, m) {
+    const info = instanceInfo(d)
+    return info.how === 'written' && !!info.methods[m]
+  }
+  /** `x - y` at an AddGroup dictionary: a Haskell instance's own (-), else x + negate y. */
+  function minusAt(d, x, y) {
+    const g = toClass(d, 'AddGroup')
+    if (writtenMethod(g, 'minus')) return invoke(g, 'minus', [x, y])
+    return invoke(toClass(d, 'AddSemigroup'), 'plus', [x, delay(() => invoke(g, 'negate', [y]))])
+  }
   /** `fromInteger n` at dictionary `d` (any class of the numeric tower that gives a Semiring): the unique ring map ℤ → its type. */
   function fromIntegerVia(d, n) {
     const info = instanceInfo(d)
+    // A Haskell `instance Num T` gives its own fromInteger (on the Semiring, where literals look).
+    if (info.how === 'written') {
+      const s = toClass(d, 'Semiring')
+      if (writtenMethod(s, 'fromInteger')) return invoke(s, 'fromInteger', [now(typeof n === 'bigint' ? intResult('Integer', n) : n)])
+    }
     if (info.how === 'prim' && NUMERIC.has(headOf(d.key))) {
       const head = headOf(d.key)
       if (head === 'Int' || head === 'Integer') return typeof n === 'bigint' || !Number.isSafeInteger(n) ? intResult(head, BigInt(n)) : n
@@ -1245,16 +1261,16 @@ export function createEvaluator(registry) {
   // only what a constructor or literal needs to see. Its branch (a closure
   // over the row's binders) may give FALLTHROUGH — every guard failed — and
   // then the next row is tried, as Haskell falls through to the next equation.
-  function matchPattern(p, arg, bindings) {
+  function matchPattern(p, arg, bindings, checks) {
     switch (p.k) {
       case 'wild': return true
       case 'var': bindings.set(p.name, arg); return true
-      case 'as': bindings.set(p.name, arg); return matchPattern(p.pat, arg, bindings)
-      case 'bang': force(arg); return matchPattern(p.pat, arg, bindings)
+      case 'as': bindings.set(p.name, arg); return matchPattern(p.pat, arg, bindings, checks)
+      case 'bang': force(arg); return matchPattern(p.pat, arg, bindings, checks)
       case 'lazy':
         for (const name of p.names) bindings.set(name, delay(() => {
           const inner = new Map()
-          if (!matchPattern(p.pat, arg, inner)) throw new EvalError('Irrefutable pattern failed (~ 패턴이 맞지 않습니다)')
+          if (!matchPattern(p.pat, arg, inner, checks)) throw new EvalError('Irrefutable pattern failed (~ 패턴이 맞지 않습니다)')
           return force(inner.get(name))
         }))
         return true
@@ -1264,11 +1280,17 @@ export function createEvaluator(registry) {
         if (p.type === 'frac') return Number(v) === Number(p.value)
         return v === p.value
       }
+      case 'litEq': {
+        // A builtin number compares directly; anything else by its type's (==) and fromInteger.
+        const v = force(arg)
+        if (typeof v === 'bigint' || typeof v === 'number') return p.type === 'int' ? (typeof v === 'bigint' ? v === BigInt(p.value) : v === Number(p.value)) : Number(v) === Number(p.value)
+        return bool(now(applyValue(checks[p.check], [arg])))
+      }
       case 'con': {
         const v = force(arg)
         if (p.name === 'True' || p.name === 'False') return v === (p.name === 'True')
         if (!isData(v) || v.ctor !== p.name) return false
-        return p.args.every((q, i) => matchPattern(q, v.args[i], bindings))
+        return p.args.every((q, i) => matchPattern(q, v.args[i], bindings, checks))
       }
     }
     throw new EvalError(`Unknown pattern ${p.k}`)
@@ -1281,9 +1303,10 @@ export function createEvaluator(registry) {
     const def = definition(callee)
     if (def.sourceMatch && registry.sourceEvaluation) {
       const { scrutinees, rows, label } = def.sourceMatch
+      const checks = args.slice(scrutinees + rows.length)
       for (let i = 0; i < rows.length; i++) {
         const bindings = new Map()
-        if (!rows[i].patterns.every((p, k) => matchPattern(p, args[k], bindings))) continue
+        if (!rows[i].patterns.every((p, k) => matchPattern(p, args[k], bindings, checks))) continue
         if (rows[i].equationId) reportCall({ kind: 'equation', callId: caller?.callId, functionId: caller?.functionId, nodeId: caller?.nodeId, equationId: rows[i].equationId })
         const branch = args[scrutinees + i]
         const v = rows[i].binders.length ? applyValue(branch, rows[i].binders.map((name) => bindings.get(name)), caller) : force(branch)

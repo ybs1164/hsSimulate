@@ -54,6 +54,15 @@ export const BUILTIN_CLASSES = {
   Monad: { methods: ['bind'] },
 }
 
+/**
+ * Haskell's Num methods the engine writes with others — `fromInteger` is the
+ * ring map n · 1, `x - y = x + negate y`, abs and signum go by the order —
+ * which a Haskell `instance Num T` (the code path, hsCheck.js) may still give
+ * itself: then they are its methods, on the class where the engine keeps them.
+ * Not part of the class editor's methods (CLASS_METHODS).
+ */
+export const HASKELL_METHODS = { Semiring: ['fromInteger'], AddGroup: ['minus'], Ring: ['abs', 'signum'] }
+
 /** Each builtin class's methods. */
 export const CLASS_METHODS = Object.fromEntries(Object.entries(BUILTIN_CLASSES).map(([cls, c]) => [cls, c.methods]))
 

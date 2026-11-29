@@ -5,7 +5,7 @@
 // match whose rows are closures over their binders (evaluator.js runs it).
 // Every node keeps the source range it came from (`locations`).
 import { showHsScheme, showHsType, namer } from './hsCheck.js'
-import { ftv, scheme, tfun, tvar, tapp } from './typeSystem.js'
+import { ftv, scheme, tcon, tfun, tvar, tapp } from './typeSystem.js'
 
 const MAX_NODES = 4000
 
@@ -213,14 +213,35 @@ export function lowerProgram(program, version, builtinArity) {
         })
         const scrutTypes = e.scrutTypes
         const rowTypes = rows.map((r) => fnType(r.binders.map((v) => v.type), resultType))
+        // A numeric literal pattern at a type other than a builtin number is
+        // `x == fromInteger k` (Haskell Report §3.17.2): a check closure the
+        // match node is given after its rows, with the type's dictionaries.
+        const checks = []
+        const litCheck = (p) => {
+          if (p.lit.type !== 'int' && p.lit.type !== 'frac') return null
+          if (p.type?.kind === 'con' && BUILTIN_NUMBERS.has(p.type.name)) return null
+          checks.push(p)
+          return checks.length - 1
+        }
+        const patterns = rows.map((r) => r.pats.map((p) => patternData(p, litCheck)))
+        const checkTypes = checks.map((p) => tfun(p.type, tcon('Bool')))
+        const params = [...scrutTypes, ...rowTypes, ...checkTypes]
         nodes[matchId] = {
-          id: matchId, type: 'function', label: e.label === g.name ? g.name : e.label, params: [...scrutTypes, ...rowTypes].map(() => ''), mounted: [...scrutTypes, ...rowTypes].map(() => null),
-          scheme: general(fnType([...scrutTypes, ...rowTypes], resultType)), sourceHidden: true,
-          sourceMatch: { scrutinees: scrutTypes.length, label: e.label, transparent: e.transparent, rows: rows.map((r) => ({ patterns: r.pats.map(patternData), binders: r.binders.map((v) => v.id), equationId: r.equationId })) },
+          id: matchId, type: 'function', label: e.label === g.name ? g.name : e.label, params: params.map(() => ''), mounted: params.map(() => null),
+          scheme: general(fnType(params, resultType)), sourceHidden: true,
+          sourceMatch: { scrutinees: scrutTypes.length, label: e.label, transparent: e.transparent, rows: rows.map((r, i) => ({ patterns: patterns[i], binders: r.binders.map((v) => v.id), equationId: r.equationId })) },
         }
         // A scrutinee that is a parameter is mounted as the parameter itself (as the equations' arguments).
         const scrutinee = (s) => (s.c === 'local' && scope.get(s.v.id)?.param ? scope.get(s.v.id).param : expr(s))
-        const mounted = [...e.scruts.map(scrutinee), ...rows.map((r) => closureOf({ id: r.rowId, captures: r.free }, [], { span: e.span, type: null }, `${e.label} 분기`))]
+        const checkOf = (p, i) => {
+          const t = p.type, span = p.span
+          const x = { id: `${matchId}:check${i}`, name: 'x', span, type: t }
+          const eq = { c: 'ref', ref: { kind: 'builtin', id: 'eq', name: '==' }, span, type: tfun(t, tfun(t, tcon('Bool'))) }
+          const lit = { c: 'lit', lit: { type: p.lit.type, value: p.lit.value, text: String(p.lit.value) }, span, type: t }
+          const body = { c: 'app', fn: { c: 'app', fn: eq, arg: { c: 'local', v: x, span, type: t }, span, type: tfun(t, tcon('Bool')) }, arg: lit, span, type: tcon('Bool') }
+          return expr({ c: 'lam', params: [x], body, span, type: tfun(t, tcon('Bool')) })
+        }
+        const mounted = [...e.scruts.map(scrutinee), ...rows.map((r) => closureOf({ id: r.rowId, captures: r.free }, [], { span: e.span, type: null }, `${e.label} 분기`)), ...checks.map(checkOf)]
         return call(matchId, e.label === g.name ? '방정식 선택' : e.label, mounted, e)
       }
 
@@ -247,15 +268,20 @@ export function lowerProgram(program, version, builtinArity) {
   return { nodes, functionBodies, locations, functions }
 }
 
-function patternData(p) {
+const BUILTIN_NUMBERS = new Set(['Int', 'Integer', 'Double', 'Float', 'Word', 'Natural', 'Rational'])
+function patternData(p, litCheck) {
+  const sub = (q) => patternData(q, litCheck)
   switch (p.p) {
     case 'var': return { k: 'var', name: p.v.id }
     case 'wild': return { k: 'wild' }
-    case 'as': return { k: 'as', name: p.v.id, pat: patternData(p.pat) }
-    case 'lazy': return { k: 'lazy', pat: patternData(p.pat), names: p.vars.map((v) => v.id) }
-    case 'bang': return { k: 'bang', pat: patternData(p.pat) }
-    case 'lit': return { k: 'lit', type: p.lit.type, value: String(p.lit.value) }
-    case 'con': return { k: 'con', name: p.con.name, args: p.args.map(patternData) }
+    case 'as': return { k: 'as', name: p.v.id, pat: sub(p.pat) }
+    case 'lazy': return { k: 'lazy', pat: sub(p.pat), names: p.vars.map((v) => v.id) }
+    case 'bang': return { k: 'bang', pat: sub(p.pat) }
+    case 'lit': {
+      const check = litCheck?.(p)
+      return check == null ? { k: 'lit', type: p.lit.type, value: String(p.lit.value) } : { k: 'litEq', check, type: p.lit.type, value: String(p.lit.value) }
+    }
+    case 'con': return { k: 'con', name: p.con.name, args: p.args.map(sub) }
   }
   throw new Error(`unknown pattern ${p.p}`)
 }
