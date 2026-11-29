@@ -15,7 +15,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
   const imported = new SourceDocument({ fileMode: true, save: data => localStorage.setItem(SOURCE_FILES_STORAGE_KEY, JSON.stringify(data)) })
   const modeKey = 'hs-simulate:code-source-mode'
   let model = pasted, fileRequest = 0, draftTarget = null
-  let active = false, selectedNode = null, calculating = false, generation = 0
+  let active = false, selectedNode = null, calculating = false, generation = 0, stdin = null
   const runner=createSourceRunner()
   const show=formatSourceValue
   const manual = document.createElement('div')
@@ -102,6 +102,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
     generation++
     runner.cancel()
     calculating = false
+    stdin = null
     history.load([])
     selectedNode = frameId = selectedCallId = graphOwner = stepNode = null
     viewPositions.clear()
@@ -404,6 +405,24 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
         inspector.append(button)
       }
     }
+    // main is waiting for a line of input (getLine): its output so far, and where to type.
+    if (stdin) {
+      const label = document.createElement('label'); label.textContent = '표준 출력 (IO) · 입력 대기 중'
+      const out = document.createElement('pre'); out.className = 'code-output'; out.textContent = stdin.output || '(출력 없음)'
+      const form = document.createElement('form'); form.className = 'code-stdin'
+      const field = document.createElement('input'); field.id = 'code-stdin'; field.autocomplete = 'off'; field.placeholder = 'getLine 입력 후 Enter'
+      field.setAttribute('aria-label', '표준 입력 한 줄')
+      const send = document.createElement('button'); send.type = 'submit'; send.className = 'tool-button'; send.textContent = '입력'
+      form.append(field, send)
+      form.onsubmit = event => {
+        event.preventDefault()
+        const { answer } = stdin
+        stdin = null; calculating = true; render()
+        answer(field.value)
+      }
+      inspector.append(label, out, form)
+      queueMicrotask(() => field.focus())
+    }
     if (model.result) {
       const node = history.nodes.get(frameId + ':' + (selectedNode?.id || stepNode))
       if (node?.phase === 'done') {
@@ -517,7 +536,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
       node.querySelector('.code-node-state').textContent = ({ running: '계산 중', done: '완료', error: '오류' })[node.dataset.state] || ''
     }
     if (!active) return
-    stopButton.disabled=!calculating
+    stopButton.disabled=!calculating&&!stdin
     controls.hidden = !history.length
     const { position, length, playing } = history
     control('code-history-first').disabled = position === 0
@@ -535,16 +554,17 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
       || '실행 전'
     control('code-history-position').textContent = `기록 ${position}/${length}${omitted ? ` (전체 ${length + omitted})` : ''} · ${phase}${clipped}${valuesClipped}`
     surface.dataset.calculating=String(calculating)
-    summary.textContent = calculating ? 'Graph JS 계산 중 · 계산 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : history.playing ? '실행 기록 재생 중 · 계산은 한 번만 실행' : model.result?.error ? `Graph JS 오류: ${model.result.error.message}` : model.result ? `Graph JS 결과: ${show(model.result.value)}${sourceValueTruncated(model.result.value)?' · 표시 일부 생략':''}` : '읽기 전용 코드 그래프 · Graph JS'
+    summary.textContent = stdin ? '입력 대기 중 (getLine) · 오른쪽 입력 칸에 한 줄을 입력하세요' : calculating ? 'Graph JS 계산 중 · 계산 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : history.playing ? '실행 기록 재생 중 · 계산은 한 번만 실행' : model.result?.error ? `Graph JS 오류: ${model.result.error.message}` : model.result ? `Graph JS 결과: ${show(model.result.value)}${sourceValueTruncated(model.result.value)?' · 표시 일부 생략':''}` : '읽기 전용 코드 그래프 · Graph JS'
   }
   async function evaluate() {
     if (!active || model.stale || !current() || current().arity) return
     clear()
     const token=generation
-    calculating=true; model.result=model.highlight=null; render()
-    const result=await model.evaluateWith((doc,id)=>runner.run(doc,id))
+    calculating=true; stdin=null; model.result=model.highlight=null; render()
+    const onWaiting=(output,answer)=>{ if(token!==generation)return; stdin={output,answer}; calculating=false; render() }
+    const result=await model.evaluateWith((doc,id)=>runner.run(doc,id,{onWaiting}))
     if(token!==generation)return
-    calculating=false
+    calculating=false; stdin=null
     if (model.highlight) highlight(model.highlight)
     history.load(result?.debug?.steps || [])
     render()

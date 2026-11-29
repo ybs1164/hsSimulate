@@ -101,7 +101,7 @@ try {
   // A nonempty disposable project; the user's profile is never opened.
   await js(`(()=>{const t=document.querySelector('#template');t.value='blankGame';t.dispatchEvent(new Event('change'));localStorage.setItem('hs-simulate:exercises','{"preserve":true}')})()`);await sleep(300)
   await click('#code-tab');const manualBaseline=await allStorage()
-  for(const file of ['sourceParser.js','sourceAnalysis.js','sourceBuiltins.js','sourceGraph.js','sourceValue.js','sourcePanel.js','sourceWorker.js','evaluator.js']){
+  for(const file of ['sourceParser.js','hsParser.js','hsCheck.js','hsLower.js','sourceGraph.js','sourceValue.js','sourcePanel.js','sourceWorker.js','evaluator.js']){
     const served=await js(`import('/src/${file}?raw').then(m=>m.default)`),local=readFileSync(new URL('../src/'+file,import.meta.url),'utf8')
     expect(served===local,'not serving latest working tree '+file);report.serviceProof[file]=true
   }
@@ -122,7 +122,7 @@ try {
         const g=doc.functionBodies[b.id],tree=id=>{
           if(!id)return '_';const n=g[id];if(n.type==='number'||n.type==='boolean')return n.value
           if(n.type==='parameter')return n.label;if(n.type==='ref')return tree(n.target)
-          const f=doc.nodes[n.sourceFunctionId];return `${f.sourceEquations?'equations':f.builtin||f.label}(${n.mounted.map(tree).join(',')})`
+          const f=doc.nodes[n.sourceFunctionId];if(f.sourceMatch)return `equations(${n.mounted.slice(0,f.sourceMatch.scrutinees).map(tree).join(',')})`;return `${f.builtin||f.label}(${n.mounted.map(tree).join(',')})`
         }
         const actualTree=tree(g.output.source),wanted=trees[c.id]?.[fn.name]
         if(wanted)expect(actualTree===(typeof wanted==='string'?wanted:index?wanted.rows[index-1]:wanted.root),'independent ordered call tree differs '+fn.name+'/'+index+': '+actualTree)
@@ -209,7 +209,7 @@ try {
       'result :: [Int]\nresult = filter abs [1,2]',
       'result :: [Int]\nresult = map True [1]',
       'result :: Bool\nresult = foldl (+) True [1]',
-      readFileSync(new URL(manifest.unsupportedCases[0].file,fixtures),'utf8'),
+      'result :: Int\nresult = "text"',
     ];row.diagnostics=[]
     for(const raw of bad){const r=await paste(raw);expect(r.state==='error'&&/\d+행 \d+열/.test(r.message),'missing located diagnostic');row.diagnostics.push(r.message);expect(await savedCode()===before&&same(await allStorage(),project)&&same(await shape(),graph),'failed conversion changed successful document/store');expect(await js(`document.querySelector('#run').disabled&&!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')`),'old result/highlight remains')}
     await shot('unsupported-10.png');await paste('result :: Int\nresult = 6 * 7');await evaluate('42')

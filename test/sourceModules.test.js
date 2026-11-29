@@ -68,8 +68,8 @@ test('unavailable modules and names, duplicate modules, cycles, unsupported impo
     [[math,series,exampleOf('import Series (total)', '1')], 'names', 'Example.hs', /공개하지/],
     [[math,exampleOf('import MathOps (twice)', 'add 1 2')], 'names', 'Example.hs', /정의되지.*add/],
     [[math,exampleOf('import qualified MathOps as M', 'M.twice True')], 'types', 'Example.hs', /Int.*Bool/],
-    [[exampleOf('import Prelude', '1')], 'support', 'Example.hs', /Prelude.*지원하지/],
-    [[exampleOf('import Other hiding (x)', '1')], 'syntax', 'Example.hs', /hiding/],
+    [[exampleOf('import Data.Unknown', '1')], 'dependency', 'Example.hs', /Data\.Unknown/],
+    [[exampleOf('import Other hiding (x)', '1')], 'dependency', 'Example.hs', /Other/],
     [[file('Bad.hs','module Bad (missing) where\nf :: Int\nf = 1')], 'names', 'Bad.hs', /export 목록/],
   ]
   for (const [files, stage, filename, pattern] of errors) assert.throws(() => compileSourceFiles(files), error =>

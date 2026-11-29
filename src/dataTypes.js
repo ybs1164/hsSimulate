@@ -7,11 +7,12 @@
 // if declared `data [a] = [] | a : [a]` and `data Maybe a = Nothing | Just a`:
 // lazy, so infinite lists work, and folded by their recursors (`foldr`,
 // `maybe`). A Char is a one-character JS string.
-import { declareInstance } from './classEnv.js'
+import { declareClass, declareInstance } from './classEnv.js'
 import { pred, tapp, tcon, tlist, ttuple, tvar } from './typeSystem.js'
 
 const $a = tvar('$a')
 const $b = tvar('$b')
+const TUPLE_VARS = ['$a', '$b', '$c', '$d', '$e', '$f', '$g'].map((v) => tvar(v))
 const Double = tcon('Double')
 const field = (...fields) => fields
 
@@ -22,6 +23,8 @@ export const BUILTIN_SHAPES = {
   Maybe: [{ name: 'Nothing', fields: [] }, { name: 'Just', fields: field($a) }],
   '(,)': [{ name: '(,)', fields: field($a, $b) }],
   '()': [{ name: '()', fields: [] }],
+  // Tuples of 3 to 7 components (Haskell source code's): one constructor, the fields in order.
+  ...Object.fromEntries([3, 4, 5, 6, 7].map((n) => [`(${','.repeat(n - 1)})`, [{ name: `(${','.repeat(n - 1)})`, fields: TUPLE_VARS.slice(0, n) }]])),
   Color: [{ name: 'RGB', fields: field(Double, Double, Double) }],
   Ordering: [{ name: 'LT', fields: [] }, { name: 'EQ', fields: [] }, { name: 'GT', fields: [] }],
   Either: [{ name: 'Left', fields: field($a) }, { name: 'Right', fields: field($b) }],
@@ -46,6 +49,27 @@ for (const cls of ['Eq', 'Ord', 'Show']) {
   for (const w of ['Sum', 'Product', 'Min', 'Max', 'First', 'Last']) declareInstance(cls, tapp(tcon(w), $a), [pred(cls, $a)], stock(w))
   for (const w of ['Any', 'All']) declareInstance(cls, tcon(w), [], stock(w))
 }
+
+// Triples and quadruples (Haskell source code's tuples): compared fieldwise, shown in their own syntax.
+const tuple = (ts) => ts.reduce((acc, t) => tapp(acc, t), tcon(`(${','.repeat(ts.length - 1)})`))
+for (const cls of ['Eq', 'Ord', 'Show']) for (const n of [3, 4, 5, 6, 7]) {
+  const vs = TUPLE_VARS.slice(0, n)
+  declareInstance(cls, tuple(vs), vs.map((v) => pred(cls, v)), cls === 'Show' ? undefined : stock(`(${','.repeat(n - 1)})`))
+}
+
+// The Prelude's Enum, Bounded and Read, and System.Random's Random: no
+// methods — their primitives (sourcePrimitives.js) read the type from the
+// dictionary, as GHC's derived instances are written per type.
+declareClass('Enum')
+declareClass('Bounded')
+declareClass('Read')
+declareClass('Random')
+for (const t of ['Int', 'Integer', 'Double', 'Float', 'Char', 'Bool', 'Ordering', '()']) declareInstance('Enum', tcon(t))
+for (const t of ['Int', 'Char', 'Bool', 'Ordering', '()']) declareInstance('Bounded', tcon(t))
+for (const t of ['Int', 'Integer', 'Double', 'Float', 'Char', 'Bool', '()', 'Word']) declareInstance('Read', tcon(t))
+declareInstance('Read', tlist($a), [pred('Read', $a)])
+declareInstance('Read', ttuple($a, $b), [pred('Read', $a), pred('Read', $b)])
+for (const t of ['Int', 'Integer', 'Double', 'Float']) declareInstance('Random', tcon(t))
 
 export const nil = { kind: 'data', type: 'List', ctor: '[]', ctorIndex: 0, args: [] }
 export const cons = (head, tail) => ({ kind: 'data', type: 'List', ctor: ':', ctorIndex: 1, args: [head, tail] })

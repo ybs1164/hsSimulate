@@ -100,9 +100,9 @@ try {
       ['result :: Int\nresult = missing', '정의되지 않은'],
       ['result :: Int\nresult = 1\nresult = 2', '중복'],
       ['f :: Int -> Int\nf x = x\nresult :: Int\nresult = f', 'Int'],
-      ['result :: Int\nresult = (1 +', '표현식'],
-      ['import Prelude\nresult :: Int\nresult = 1', '지원하지'],
-      ['result :: Int\nresult = (1,2)', '지원하지'],
+      ['result :: Int\nresult = (1 +', '식이 필요'],
+      ['import Data.Nowhere\nresult :: Int\nresult = 1', 'Data.Nowhere'],
+      ['result :: Int\nresult = (1,2)', '시그니처'],
     ]) {
       await source(text)
       expect((await js(`document.querySelector('#code-status').textContent`)).includes(reason), 'wrong diagnostic: ' + reason)
@@ -116,15 +116,15 @@ try {
     await click('#run'); await waitResult('18')
     await click('#run'); await click('#run'); await select('combine'); await sleep(1000)
     expect(await js(`!document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"], .code-node[data-state="running"]')`), 'old run contaminated another function')
-    await source('main :: Int\nmain = 6 * 7')
-    await click('#run'); await waitResult('42')
-    expect(await js(`document.querySelector('.code-result')?.dataset.result === '42'`), 'imported main not evaluated independently')
+    await source('main :: IO ()\nmain = print answer\nanswer :: Int\nanswer = 6 * 7')
+    await click('#run'); await waitResult('IO 실행 완료 · 출력 1줄')
+    expect(await js(`document.querySelector('.code-output')?.textContent === '42\\n'`), 'imported main not evaluated independently')
     expect(await snapshot() === manual, 'imported main replaced manual main')
   })
-  await check('numeric bound errors identify a node; correction clears it; source restore never restores old results', async () => {
-    await source('result :: Int\nresult = (9007199254740991 + 1) - 1')
+  await check('runtime errors identify a node; correction clears it; source restore never restores old results', async () => {
+    await source('result :: Int\nresult = (9007199254740991 + 1) `div` 0')
     await click('#run'); await waitResult('error');await waitPlayback()
-    expect(await js(`document.querySelector('.code-result')?.dataset.result === 'error' && !!document.querySelector('.code-node[data-state="error"]')`), 'missing overflow error')
+    expect(await js(`document.querySelector('.code-result')?.dataset.result === 'error' && !!document.querySelector('.code-node[data-state="error"]')`), 'missing division error')
     await source(example); await click('#run'); await waitResult('8');await waitPlayback()
     expect(await js(`document.querySelector('.code-result')?.dataset.result === '8' && !document.querySelector('.code-node[data-state="error"]')`), 'correction did not clear error')
     const saved = await savedCode()

@@ -268,3 +268,6 @@ export const builtinSchemes = {
 export function listOfScheme(n) {
   return scheme(['a'], [], Array.from({ length: n }).reduce((acc) => tfun(a, acc), tlist(a)))
 }
+
+import { SOURCE_SCHEMES } from './sourceSchemes.js'
+Object.assign(builtinSchemes, SOURCE_SCHEMES)

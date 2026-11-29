@@ -67,7 +67,7 @@ test('pattern, unused arguments and list elements are observed without extra eva
   r.history.seek(r.history.length)
   assert.equal(r.calls('loop').length, 0)
   const first = r.calls('first')[0]
-  assert.match(first.equationId, /:equation:1$/)
+  assert.equal(first.equationId, r.doc.functions.find(f => f.name === 'first').equations[1].id)
   assert.equal(r.show(first.args[1]), '미평가')
   assert.equal(r.show(first.args[0]), '[8, 미평가]')
   assert.equal(r.result.debug.steps.filter(e => e.kind === 'equation').length, 1)

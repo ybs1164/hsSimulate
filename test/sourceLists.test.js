@@ -33,7 +33,7 @@ for(const [label,source,expected] of [
   ['partial application captures remain distinct','offset :: Int -> Int -> Int\noffset a x = a + x\n'+sum+value('Int','sumL (map (offset 2) [1,2]) + sumL (map (offset 9) [1,2])'),'28'],
   ['function parameter called through apply','transform :: (Int -> Int) -> [Int] -> [Int]\ntransform f xs = map f xs\ninc :: Int -> Int\ninc n = n + 1\n'+value('[Int]','transform inc [1,2]'),'[2,3]'],
   ['local name shadows builtin','use :: (Int -> Int) -> Int\nuse abs = abs 3\ninc :: Int -> Int\ninc n = n + 1\n'+value('Int','use inc'),'4'],
-  ['user definition shadows builtin','map :: Int -> Int\nmap n = n + 8\n'+value('Int','map 2'),'10'],
+  ['user definition shadows builtin (hidden from the Prelude)','import Prelude hiding (map)\nmap :: Int -> Int\nmap n = n + 8\n'+value('Int','map 2'),'10'],
   ['lazy foldl does not force an unused previous accumulator','step :: Int -> Int -> Int\nstep a x = if x == 2 then 8 else div 1 0\n'+value('Int','foldl step 0 [1,2]'),'8'],
   ['foldl keeps left association','step :: Int -> Int -> Int\nstep a x = a * 10 + x\n'+value('Int','foldl step 0 [1,2,3]'),'123'],
   ['map/filter do not inspect elements on empty list','bad :: Int -> Int\nbad n = div 1 0\n'+value('[Int]','map bad []'),'[]'],
@@ -109,13 +109,12 @@ test('sections keep the right slot fixed, ++/: are right associative finite grap
   const append=Object.values(body).filter(n=>n.sourceFunctionId==='code:op:append')
   assert.equal(append.length,2);assert.ok(append.some(n=>n.mounted[1]===append.find(a=>a!==n).id))
 })
-test('arithmetic inside higher-order calls enforces intermediate safe-integer bounds',()=>{
-  for(const expr of ['foldl (+) 0 [9007199254740991,1,-1]','map ((+) 9007199254740991) [1]']){
-    const r=run(value(expr.startsWith('map')?'[Int]':'Int',expr))
-    assert.ok(r.error instanceof SourceError);assert.equal(r.error.stage,'range');assert.ok(r.error.span.start>0)
-  }
+test('arithmetic inside higher-order calls is exact beyond 2^53',()=>{
+  assert.equal(run(value('Int','foldl (+) 0 [9007199254740991,1,-1]')).value,9007199254740991)
+  assert.equal(run(value('Integer','head (map ((+) 9007199254740991) [1])')).value,9007199254740992n)
+  assert.throws(()=>compileSource('map :: Int -> Int\nmap n = n\n'+value('Int','map 2')),/모호한 이름 map/)
 })
 test('long patterns and noncontiguous equations have bounded, located diagnostics',()=>{
-  assert.throws(()=>compileSource('f :: [Int] -> Int\nf ['+Array.from({length:110},(_,i)=>'x'+i).join(',')+'] = 0'),/패턴 중첩/)
+  assert.equal(run('f :: [Int] -> Int\nf ['+Array.from({length:110},(_,i)=>'x'+i).join(',')+'] = x109\nf _ = 0\n'+value('Int','f [1..110]')).value,110)
   assert.throws(()=>compileSource('f :: [Int] -> Int\nf [] = 0\ng :: Int\ng = 0\nf (x:xs) = x'),/붙여서/)
 })

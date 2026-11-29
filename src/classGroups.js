@@ -47,6 +47,8 @@ export const CLASS_GROUPS = [
   { group: 'Chained computations', names: ['Applicative', 'Monad'] },
   { group: 'Display', names: ['Show'] },
   { group: 'Advanced · order', names: ['PartialOrd', 'Lattice'], advanced: true },
+  // Used by Haskell source code (hsPrelude.js): their primitives read the type from the dictionary.
+  { group: 'Haskell code · Enum, Bounded, Read, Random', names: ['Enum', 'Bounded', 'Read', 'Random'], advanced: true },
 ]
 
 /**

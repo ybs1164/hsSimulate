@@ -9,6 +9,7 @@
 //   PutStr s     write s to standard output    (putStr, putStrLn, print)
 //   GetLine      wait for one line of input    (getLine)
 //   Play p       hand the Program p to the game runtime (runtime.js)
+//   Effect f     run the JS function f once and use its result (randomRIO)
 //
 // i.e. the free monad over those effects, read here by an interpreter. The
 // loop keeps its own continuation stack, so a long `mapM_ print [1..n]` or
@@ -61,6 +62,8 @@ function run(ops, action, stack, { onEffect = () => {}, maxActions = MAX_IO_ACTI
     } else if (io.ctor === 'PutStr') {
       onEffect({ kind: 'output', text: ops.text(io.args[0]) })
       value = ops.unit
+    } else if (io.ctor === 'Effect') {
+      value = ops.effect(io.args[0])
     } else if (io.ctor === 'GetLine') {
       return { status: 'waiting', effect: 'getLine', continuation: stack, actions }
     } else if (io.ctor === 'Play') {

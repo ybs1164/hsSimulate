@@ -11,6 +11,6 @@ export function parseLiteral(text) {
   if (t === 'true' || t === 'True') return { kind: 'bool', value: true, text: t }
   if (t === 'false' || t === 'False') return { kind: 'bool', value: false, text: t }
   if (/^"[^"]*"$/.test(t)) return { kind: 'string', value: t.slice(1, -1), text: t }
-  if (/^'.'$/u.test(t)) return { kind: 'char', value: t.slice(1, -1), text: t }
+  if (/^'[\s\S]'$/u.test(text)) return { kind: 'char', value: [...text][1], text } // any one character, a space or newline too
   return null
 }

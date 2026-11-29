@@ -7,6 +7,11 @@ export function serializeSourceValue(value,{force}) {
     v=force(v)
     if(v?.kind==='closure')return {kind:'source-function',name:v.callee}
     if(v?.kind!=='data')return v
+    if(v.type!=='List'){
+      // A tuple or a constructor with its fields (Haskell's show, without field names).
+      const args=v.args.map(a=>visit(a,depth+1))
+      return /^\(,+\)$/.test(v.type)?{kind:'source-tuple',items:args}:{kind:'source-data',ctor:v.ctor,args}
+    }
     const items=[];let rest=v
     for(let i=0;i<SOURCE_PREVIEW_LIMIT;i++){
       if(rest.ctorIndex===0)return {kind:'source-list',items,truncated:false}
@@ -19,13 +24,30 @@ export function serializeSourceValue(value,{force}) {
   }
   return visit(value)
 }
-export function formatSourceValue(value){
+const escapeChar=(c,quote)=>c===quote||c==='\\'?'\\'+c:c==='\n'?'\\n':c==='\t'?'\\t':c
+export function formatSourceValue(value,nested=false){
   if(value?.kind==='source-io')return `IO 실행 완료 · 출력 ${value.output.split('\n').filter(Boolean).length}줄`
-  if(value?.kind==='source-list')return `[${value.items.map(formatSourceValue).join(',')}${value.truncated?(value.items.length?',…':'…'):''}]`
+  if(value?.kind==='source-list'){
+    if(value.items.length&&value.items.every(x=>typeof x==='string'))return `"${value.items.map(c=>escapeChar(c,'"')).join('')}${value.truncated?'…':''}"`
+    return `[${value.items.map(x=>formatSourceValue(x)).join(',')}${value.truncated?(value.items.length?',…':'…'):''}]`
+  }
+  if(value?.kind==='source-tuple')return `(${value.items.map(x=>formatSourceValue(x)).join(',')})`
+  if(value?.kind==='source-data'){
+    if(!value.args.length)return value.ctor
+    const text=`${value.ctor} ${value.args.map(x=>formatSourceValue(x,true)).join(' ')}`
+    return nested?`(${text})`:text
+  }
   if(value?.kind==='source-function')return '함수 값 (캡처한 인자는 강제하지 않음)'
   if(value?.kind==='source-omitted')return '…'
-  return typeof value==='boolean'?(value?'True':'False'):String(value)
+  if(typeof value==='string')return `'${escapeChar(value,"'")}'`
+  if(typeof value==='boolean')return value?'True':'False'
+  const text=String(value)
+  return nested&&text.startsWith('-')?`(${text})`:text
 }
 export function sourceValueTruncated(value){
-  return value?.kind==='source-omitted'||value?.kind==='source-list'&&(value.truncated||value.items.some(sourceValueTruncated))
+  if(value?.kind==='source-omitted')return true
+  if(value?.kind==='source-list')return value.truncated||value.items.some(sourceValueTruncated)
+  if(value?.kind==='source-tuple')return value.items.some(sourceValueTruncated)
+  if(value?.kind==='source-data')return value.args.some(sourceValueTruncated)
+  return false
 }

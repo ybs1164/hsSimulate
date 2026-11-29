@@ -53,11 +53,14 @@ main :: IO ()
 main = print f`), /Show/)
 })
 
-test('getLine is not read in a one-shot code run; output before it is kept', () => {
+test('getLine waits for input with the output so far, and resumes with the line', () => {
   const r = run(String.raw`main :: IO ()
 main = putStrLn "name?" >> getLine >>= putStrLn`)
-  assert.match(r.error.message, /getLine/)
+  assert.equal(r.waiting, 'getLine')
   assert.equal(r.output, 'name?\n')
+  const done = r.resume('kim')
+  assert.equal(done.error, undefined)
+  assert.equal(done.output, 'name?\nkim\nkim\n')
 })
 
 test('an error inside IO stops it with the output so far', () => {

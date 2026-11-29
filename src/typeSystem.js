@@ -51,7 +51,7 @@ export function tlist(elem) {
 }
 
 /** How many type arguments each constructor takes (its kind is `*` with that many `* ->` in front). */
-export const constructorArity = { List: 1, Maybe: 1, Either: 2, Widget: 1, Program: 2, Sub: 1, '(,)': 2, Sum: 1, Product: 1, Min: 1, Max: 1, First: 1, Last: 1, Endo: 1, State: 2, IO: 1 }
+export const constructorArity = { List: 1, Maybe: 1, Either: 2, Widget: 1, Program: 2, Sub: 1, '(,)': 2, '(,,)': 3, '(,,,)': 4, '(,,,,)': 5, '(,,,,,)': 6, '(,,,,,,)': 7, Sum: 1, Product: 1, Min: 1, Max: 1, First: 1, Last: 1, Endo: 1, State: 2, IO: 1 }
 
 // Arities of user-declared type constructors (`data Pair a = …` takes one),
 // and their kinds, replaced wholesale whenever the declarations change (see
@@ -275,6 +275,8 @@ export function showType(type, namer = createNamer()) {
     if (t.kind === 'con') return t.name === 'List' ? '[]' : t.name
     if (t.kind === 'app') {
       if (t.fn.kind === 'app' && t.fn.fn.kind === 'con' && t.fn.fn.name === '(,)') return `(${go(t.fn.arg, false, false)}, ${go(t.arg, false, false)})`
+      const tuple = tupleParts(t)
+      if (tuple) return `(${tuple.map((x) => go(x, false, false)).join(', ')})`
       if (t.fn.kind === 'con' && t.fn.name === 'List') return t.arg.kind === 'con' && t.arg.name === 'Char' ? 'String' : `[${go(t.arg, false, false)}]`
       const rendered = `${go(t.fn, false, false)} ${go(t.arg, false, true)}`
       return asArg ? `(${rendered})` : rendered
@@ -283,6 +285,13 @@ export function showType(type, namer = createNamer()) {
     return asDomain || asArg ? `(${rendered})` : rendered
   }
   return go(type, false, false)
+}
+
+/** The components of a 3- to 7-tuple type `(a, b, c)`, or null. */
+export function tupleParts(t) {
+  const args = []
+  while (t.kind === 'app') { args.unshift(t.arg); t = t.fn }
+  return t.kind === 'con' && /^\(,{2,6}\)$/.test(t.name) && args.length === t.name.length - 1 ? args : null
 }
 
 // The name a class is printed under. Identity unless the app installs its

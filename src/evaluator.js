@@ -29,6 +29,7 @@ import { matchProblem } from './matchGraph.js'
 import { cons, just, left, nil, nothing, ordering, pair, right, stdGen, unit } from './dataTypes.js'
 import { METHOD_CLASS, METHOD_LABEL, METHOD_PARAMS } from './classMethods.js'
 import { continueIO, performIO } from './ioRuntime.js'
+import { sourceBuiltins } from './sourcePrimitives.js'
 
 export class EvalError extends Error {}
 
@@ -266,6 +267,7 @@ export function elaborationIndex(data, mainGraph, functionBodies) {
 
 const num = (t) => {
   const v = force(t)
+  if (typeof v === 'bigint') return Number(v)
   if (typeof v !== 'number') throw new EvalError(`Expected a number, got ${show(v)}`)
   return v
 }
@@ -623,6 +625,9 @@ export function createEvaluator(registry) {
     }]
   }
 
+  // Haskell source code's Prelude and base (hsPrelude.js), beyond the app's own.
+  Object.assign(builtins, sourceBuiltins({ force, delay, now, list: (t) => list(t), num, bool, cons, nil, just, nothing, pair, left, right, ordering, unit, fromJsString, jsString: (t) => jsString(t), applyValue: (f, a) => applyValue(f, a), invoke: (...a) => invoke(...a), toClass: (...a) => toClass(...a), eqAt: (...a) => eqAt(...a), cmpAt: (...a) => cmpAt(...a), fmapAt: (...a) => fmapAt(...a), fn: (...a) => fn(...a), ioAction: (...a) => ioAction(...a), fromIntegerVia: (...a) => fromIntegerVia(...a), listItems: (t) => listItems(t), fromItems: (i) => fromItems(i), takeList: (...a) => takeList(...a), EvalError, appendList: (...a) => appendList(...a), mapList: (...a) => mapList(...a), isData, intOf: (t) => force(t), intResult: (head, b) => intResult(head, b), enumValues: (name) => registry.types?.[name]?.constructors.map((c, i) => ({ kind: 'data', type: name, ctor: c.name, ctorIndex: i, args: [] })) }))
+
   const NO_SUBSCRIPTIONS = { kind: 'closure', callee: '#noSubscriptions', args: [null] }
 
   // A Foldable's elements as a list (a thunk): a list is itself, anything
@@ -636,7 +641,7 @@ export function createEvaluator(registry) {
     if (w.ctor === 'Tinted') return { ...w, args: [w.args[0], delay(() => widgetMap(f, w.args[1]))] }
     return w
   }
-  const IO_CTORS = ['Pure', 'Bind', 'PutStr', 'GetLine', 'Play']
+  const IO_CTORS = ['Pure', 'Bind', 'PutStr', 'GetLine', 'Play', 'Effect']
   const ioAction = (ctor, args) => ({ kind: 'data', type: 'IO', ctor, ctorIndex: IO_CTORS.indexOf(ctor), args })
   // runState m s, as a thunk of the (a, s) pair.
   const runStateOf = (m, st) => delay(() => applyValue(force(m).args[0], [st]))
@@ -755,6 +760,7 @@ export function createEvaluator(registry) {
   /** `v` checked to be an Integer — what a toInteger must give. */
   function integer(v, what) {
     const n = force(v)
+    if (typeof n === 'bigint') return n
     if (typeof n !== 'number' || !Number.isInteger(n)) throw new EvalError(`${what} must give a whole number (an Integer), got ${show(n)}`)
     return n
   }
@@ -943,7 +949,12 @@ export function createEvaluator(registry) {
   /** `fromInteger n` at dictionary `d` (any class of the numeric tower that gives a Semiring): the unique ring map ℤ → its type. */
   function fromIntegerVia(d, n) {
     const info = instanceInfo(d)
-    if (info.how === 'prim' && NUMERIC.has(headOf(d.key))) return n
+    if (info.how === 'prim' && NUMERIC.has(headOf(d.key))) {
+      const head = headOf(d.key)
+      if (head === 'Int' || head === 'Integer') return typeof n === 'bigint' || !Number.isSafeInteger(n) ? intResult(head, BigInt(n)) : n
+      return Number(n)
+    }
+    if (typeof n === 'bigint') n = Number(n)
     if (info.how === 'newtype') return { kind: 'data', type: info.type, ctor: info.ctor, ctorIndex: 0, args: [now(fromIntegerVia(dictionary(info.inner, { ctx: d.sub, self: d }), n))] }
     if (info.how === 'pointwise') return { kind: 'data', type: info.type, ctor: info.ctors[0].name, ctorIndex: 0, args: info.ctors[0].ev.map((_, i) => delay(() => fromIntegerVia(field(d, info, 0, i), n))) } // the diagonal ℤ → R × S
     // n · 1 by doubling (O(log n) additions); 0 is addZero; a negative n is negated.
@@ -973,6 +984,7 @@ export function createEvaluator(registry) {
    * fillDicts) it waits, as `{ kind: 'literal' }`, for the real one.
    */
   function literalAt(value, text, d) {
+    if (typeof value === 'bigint') return d && !('param' in d) ? fromIntegerVia(d, value) : intResult('Integer', value)
     if (!d || typeof value !== 'number') return value
     if ('param' in d) return { kind: 'literal', value, text: String(text), dict: d }
     return /\./.test(String(text)) ? fromRationalVia(d, value) : fromIntegerVia(d, value)
@@ -1006,6 +1018,8 @@ export function createEvaluator(registry) {
     if (head === 'Char') return showChar(v)
     if (head === 'StdGen') return paren(p >= 11, `StdGen ${v.args[0]}`)
     if (head === '(,)') return `(${showAt(d.sub[0], 0, v.args[0])},${showAt(d.sub[1], 0, v.args[1])})`
+    if (/^\(,{2,6}\)$/.test(head)) return `(${v.args.map((a, i) => showAt(d.sub[i], 0, a)).join(',')})`
+    if (head === '()') return '()'
     if (head === 'List') {
       const items = []
       for (let l = list(now(v)); l.ctorIndex === 1; l = list(l.args[1])) items.push(l.args[0])
@@ -1073,6 +1087,37 @@ export function createEvaluator(registry) {
 
   // ---- Primitive instances --------------------------------------------------
   const cmp = (a, b) => (a < b ? -1 : a > b ? 1 : 0)
+  // Haskell source code's Int (64-bit, wrapping) and Integer (unbounded):
+  // a JS number while it's a safe integer, a BigInt beyond (intResult keeps that canonical).
+  const integralOps = (head) => {
+    const exact = (f, g) => ([x, y]) => {
+      const a = force(x), b = force(y)
+      if (typeof a === 'number' && typeof b === 'number') { const r = f(a, b); if (Number.isSafeInteger(r)) return r + 0 }
+      return intResult(head, g(BigInt(a), BigInt(b)))
+    }
+    const division = (remainder) => ([x, y]) => {
+      const a = BigInt(force(x)), b = BigInt(force(y))
+      if (b === 0n) throw new EvalError('divide by zero')
+      let q = a / b
+      if (a % b !== 0n && (a < 0n) !== (b < 0n)) q--
+      return intResult(head, remainder ? a - b * q : q)
+    }
+    return {
+      plus: exact((a, b) => a + b, (a, b) => a + b),
+      times: exact((a, b) => a * b, (a, b) => a * b),
+      negate: ([x]) => { const a = force(x); return typeof a === 'number' ? -a + 0 : intResult(head, -a) },
+      div: division(false), mod: division(true),
+      toInteger: ([x]) => force(x), toRational: ([x]) => Number(force(x)),
+      eq: ([x, y]) => force(x) === force(y),
+    }
+  }
+  const INTEGRAL = { Int: integralOps('Int'), Integer: integralOps('Integer') }
+  /** An exact integer result at `head`: Int wraps to 64 bits; a JS number when it's safe. */
+  function intResult(head, b) {
+    if (typeof b !== 'bigint') return b
+    if (head === 'Int') b = BigInt.asIntN(64, b)
+    return b >= -9007199254740991n && b <= 9007199254740991n ? Number(b) : b
+  }
   const NUM = {
     plus: ([x, y]) => num(x) + num(y), times: ([x, y]) => num(x) * num(y), negate: ([x]) => -num(x) + 0,
     addZero: () => 0, mulOne: () => 1, divide: ([x, y]) => num(x) / num(y), sqrt: ([x]) => Math.sqrt(num(x)),
@@ -1169,6 +1214,7 @@ export function createEvaluator(registry) {
   /** The primitive implementing method `m` of builtin instance `key`, or undefined. */
   function prim(key, m) {
     const head = headOf(key)
+    if (registry.sourceEvaluation && (head === 'Int' || head === 'Integer')) return INTEGRAL[head][m] ?? NUM[m]
     if (NUMERIC.has(head)) return NUM[m]
     if (head === 'Bool') return BOOL[m]
     return PRIM[head]?.[m]
@@ -1176,7 +1222,7 @@ export function createEvaluator(registry) {
 
   function arityOf(callee) {
     const def = definition(callee)
-    if (def.method || def.sourceEquations) return def.params.length
+    if (def.method || def.sourceMatch) return def.params.length
     if (def.derived) return def.derived.arity
     if (def.builtin) {
       const impl = builtins[def.builtin]
@@ -1194,28 +1240,57 @@ export function createEvaluator(registry) {
       throw new EvalError('코드 실행 제한을 초과했습니다 (호출·노드·시간). 계산을 중단했습니다.')
     }
   }
-  // Only the source compiler produces this finite, typed equation table.
-  // Match constructors left-to-right without forcing variable/wildcard fields.
-  function matchSourcePattern(pattern,arg,bindings) {
-    if(pattern.kind==='wildcard')return true
-    if(pattern.kind==='variable'){bindings.set(pattern.name,arg);return true}
-    const cell=list(arg)
-    if(pattern.kind==='nil')return cell.ctorIndex===0
-    return cell.ctorIndex===1&&matchSourcePattern(pattern.head,cell.args[0],bindings)&&matchSourcePattern(pattern.tail,cell.args[1],bindings)
+  // Haskell source code's pattern matching (hsLower.js): a match node's
+  // rows are tried in order; a row matches when its patterns do, forcing
+  // only what a constructor or literal needs to see. Its branch (a closure
+  // over the row's binders) may give FALLTHROUGH — every guard failed — and
+  // then the next row is tried, as Haskell falls through to the next equation.
+  function matchPattern(p, arg, bindings) {
+    switch (p.k) {
+      case 'wild': return true
+      case 'var': bindings.set(p.name, arg); return true
+      case 'as': bindings.set(p.name, arg); return matchPattern(p.pat, arg, bindings)
+      case 'bang': force(arg); return matchPattern(p.pat, arg, bindings)
+      case 'lazy':
+        for (const name of p.names) bindings.set(name, delay(() => {
+          const inner = new Map()
+          if (!matchPattern(p.pat, arg, inner)) throw new EvalError('Irrefutable pattern failed (~ 패턴이 맞지 않습니다)')
+          return force(inner.get(name))
+        }))
+        return true
+      case 'lit': {
+        const v = force(arg)
+        if (p.type === 'int') return typeof v === 'bigint' ? v === BigInt(p.value) : v === Number(p.value)
+        if (p.type === 'frac') return Number(v) === Number(p.value)
+        return v === p.value
+      }
+      case 'con': {
+        const v = force(arg)
+        if (p.name === 'True' || p.name === 'False') return v === (p.name === 'True')
+        if (!isData(v) || v.ctor !== p.name) return false
+        return p.args.every((q, i) => matchPattern(q, v.args[i], bindings))
+      }
+    }
+    throw new EvalError(`Unknown pattern ${p.k}`)
   }
+  const FALLTHROUGH = { kind: 'data', type: '#fallthrough', ctor: '#fallthrough', ctorIndex: 0, args: [] }
+  builtins.fallthrough = [0, () => FALLTHROUGH]
   function call(callee, args, dicts = [], caller = null) {
     calls++; budget()
     if (++steps > MAX_STEPS) throw new EvalError('Evaluation took too many steps (infinite recursion?)')
     const def = definition(callee)
-    if(def.sourceEquations && registry.sourceEvaluation) {
-      for(const row of def.sourceEquations) {
-        const bindings=new Map()
-        if(row.patterns.every((p,i)=>matchSourcePattern(p,args[i],bindings))) {
-          reportCall({ kind: 'equation', callId: caller?.callId, functionId: caller?.functionId, nodeId: caller?.nodeId, equationId: row.branchId })
-          return call(row.branchId, row.binders.map(name => bindings.get(name)), dicts, caller)
-        }
+    if (def.sourceMatch && registry.sourceEvaluation) {
+      const { scrutinees, rows, label } = def.sourceMatch
+      for (let i = 0; i < rows.length; i++) {
+        const bindings = new Map()
+        if (!rows[i].patterns.every((p, k) => matchPattern(p, args[k], bindings))) continue
+        if (rows[i].equationId) reportCall({ kind: 'equation', callId: caller?.callId, functionId: caller?.functionId, nodeId: caller?.nodeId, equationId: rows[i].equationId })
+        const branch = args[scrutinees + i]
+        const v = rows[i].binders.length ? applyValue(branch, rows[i].binders.map((name) => bindings.get(name)), caller) : force(branch)
+        if (v === FALLTHROUGH) continue
+        return v
       }
-      throw new EvalError(`${def.label}: 일치하는 함수 방정식/패턴이 없습니다. 호출 인자와 패턴을 확인하세요.`)
+      throw new EvalError(`${label}: 일치하는 패턴이 없습니다 (Non-exhaustive patterns). 인자와 패턴을 확인하세요.`)
     }
     if (def.method) {
       if (!dicts?.length) throw new EvalError(`${def.method.name}: a method of class ${def.method.cls} needs to know its type — run it from a graph (the type pass picks the instance)`)
@@ -1363,8 +1438,9 @@ export function createEvaluator(registry) {
     if (!node) throw new EvalError(`Missing node: ${id}`)
     if (node.type === 'number') {
       const text = String(node.value ?? '').trim()
-      const value = Number(text)
-      if (text === '' || (Number.isNaN(value) && text !== 'NaN')) throw new EvalError(`${node.label}: "${node.value}" is not a number`)
+      // Haskell source code's integer literals are exact (Integer is unbounded).
+      const value = registry.sourceEvaluation && /^-?\d+$/.test(text) && !Number.isSafeInteger(Number(text)) ? BigInt(text) : Number(text)
+      if (text === '' || (typeof value === 'number' && Number.isNaN(value) && text !== 'NaN')) throw new EvalError(`${node.label}: "${node.value}" is not a number`)
       return literalAt(value, text, dictsOf(env, id)[0])
     }
     if (node.type === 'boolean') return node.value === 'true'
@@ -1425,7 +1501,7 @@ export function createEvaluator(registry) {
   /** The dictionaries `evidence` (a list, closed: no parameters) describes. */
   const dictsFrom = (evidence) => evidence.map((e) => dictionary(e, {}))
 
-  const ioOps = { force, apply: (k, x) => delay(() => applyValue(k, [x])), text: (t) => jsString(t), unit: now(unit), show, fail: (message) => { throw new EvalError(message) } }
+  const ioOps = { force, effect: (t) => now(force(t)()), apply: (k, x) => delay(() => applyValue(k, [x])), text: (t) => jsString(t), unit: now(unit), show, fail: (message) => { throw new EvalError(message) } }
   return {
     /** Evaluate node `nodeId` of `graph` to JSON-safe data: a number, a boolean, a data value, or a closure. */
     run(graph, nodeId, { onNode } = {}) {
