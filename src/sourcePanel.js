@@ -7,7 +7,7 @@ import { createSourceHistory, describeTraceValue } from './sourceHistory.js'
 import { addTraceInspector } from './sourceDebuggerPanel.js'
 
 // Read-only analysis uses the existing Graph area, never loadProject/autosave.
-export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph }) {
+export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph, onNeedInput = () => {} }) {
   const workspace = document.querySelector('.workspace'), sidebar = workspace.querySelector('.sidebar')
   const heading = sidebar.querySelector('.side-heading h1')
   const manualTitle = heading.textContent
@@ -561,7 +561,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph 
     clear()
     const token=generation
     calculating=true; stdin=null; model.result=model.highlight=null; render()
-    const onWaiting=(output,answer)=>{ if(token!==generation)return; stdin={output,answer}; calculating=false; render() }
+    const onWaiting=(output,answer)=>{ if(token!==generation)return; stdin={output,answer}; calculating=false; onNeedInput(); render() }
     const result=await model.evaluateWith((doc,id)=>runner.run(doc,id,{onWaiting}))
     if(token!==generation)return
     calculating=false; stdin=null

@@ -4980,6 +4980,8 @@ function main() {
     onLeave() { updateRunLabel(); resize() },
     onLayoutChange: setWorkspaceMode,
     onShowGraph() { showMobileView('canvas') },
+    // getLine is answered in the inspector: make sure it's showing.
+    onNeedInput() { if (document.querySelector('.workspace').classList.contains('inspector-hidden')) toggleInspector(true); showMobileView('inspector') },
   })
 }
 main()
