@@ -21,7 +21,8 @@ const fnType = (args, result) => args.reduceRight((acc, t) => tfun(t, acc), resu
 const label = (t) => (t ? showHsType(t) : '?')
 
 export function lowerProgram(program, version, builtinArity) {
-  const nodes = {}, functionBodies = {}, locations = {}, functions = []
+  const nodes = {}, functionBodies = {}, locations = {}, functions = [], sourceBinders = {}
+  const bindingReferences = new Map()
   const definitionId = (key) => `code:${version}:${key}`
   const fileOf = (g) => g.file
   const at = (g, span) => ({ ...span, fileId: fileOf(g).id, version })
@@ -51,7 +52,7 @@ export function lowerProgram(program, version, builtinArity) {
     const lifted = (base) => `${owner}:${base}${++serial}`
 
     /** Lower `body` into a new graph for function `fnId` whose parameters are `params` (core locals). */
-    function buildGraph(fnId, params, body, outputType, inherited = []) {
+    function buildGraph(fnId, params, body, outputType, inherited = [], captureCount = 0) {
       // Registered first, so a function comes before the branches and λs lifted out of it:
       // the type pass then meets each branch's call back into it with its declared type.
       const graph = {}
@@ -65,28 +66,49 @@ export function lowerProgram(program, version, builtinArity) {
         return nid
       }
       const scope = new Map() // local id -> { param: nodeId } | { value: nodeId } | { pendingValue: bind } | { fn: { id, captures } }
-      for (const p of params) scope.set(p.id, { param: put({ type: 'parameter', label: p.name, value: p.name, typeLabel: label(p.type) }, p.span || body.span, 'parameter') })
+      const declare = (v, nodeId) => {
+        sourceBinders[v.id] = { id: v.id, name: v.name, bodyId: fnId, kind: v.sourceKind, nodeId, range: { ...at(g, v.span), kind: v.sourceKind } }
+        if (v.sourceKind === 'local') graph[nodeId].sourceDeclarationId = v.id
+      }
+      for (const [parameterIndex, p] of params.entries()) {
+        const node = { type: 'parameter', label: p.name, value: p.name, typeLabel: label(p.type), parameterIndex }
+        const capture = parameterIndex < captureCount
+        if (p.sourceKind) Object.assign(node, { sourceBindingId: p.id, sourceCapture: capture })
+        const param = put(node, p.span || body.span, capture ? 'capture' : 'parameter')
+        scope.set(p.id, { param })
+        if (p.sourceKind && !capture) declare(p, param)
+      }
       for (const [id, entry] of inherited) if (!scope.has(id)) scope.set(id, entry)
 
-      const refTo = (target, span, name, type) => put({ type: 'ref', target, label: name, typeLabel: label(type) }, span, 'reference')
+      function refTo(target, span, v, written) {
+        const id = put({ type: 'ref', target, label: v.name, typeLabel: label(v.type),
+          ...(v.sourceKind && { sourceBindingId: v.id }),
+        }, span, 'reference')
+        if (v.sourceKind && written) {
+          if (!bindingReferences.has(v.id)) bindingReferences.set(v.id, [])
+          bindingReferences.get(v.id).push(id)
+        }
+        return id
+      }
       function call(callee, labelText, args, e, extra = {}) {
         return put({ type: 'function', sourceFunctionId: callee, label: labelText, params: args.map(() => ''), mounted: args, paramScopes: args.map(() => 'local'), resultType: label(e.type), ...extra.node }, e.span, 'call', extra.loc || {})
       }
-      function localValue(v, span) {
+      function localValue(v, span, written = true) {
         const entry = scope.get(v.id)
         if (!entry) throw new Error(`unbound local ${v.name}`)
-        if (entry.param) return refTo(entry.param, span, v.name, v.type)
+        if (entry.param) return refTo(entry.param, span, v, written)
         if (entry.pending) {
           entry.value = expr(entry.pending.expr)
+          if (v.sourceKind) declare(v, entry.value)
           delete entry.pending
         }
-        if (entry.value !== undefined) return refTo(entry.value, span, v.name, v.type)
+        if (entry.value !== undefined) return refTo(entry.value, span, v, written)
         return closureOf(entry.fn, [], { span, type: v.type || v.scheme?.type }, v.name)
       }
       /** A call node to a lifted function: its captures, then `args`, the rest open. */
       function closureOf(fnInfo, args, e, name) {
         // Slots left out are open: the call node is a partial application (a closure).
-        return call(fnInfo.id, name, [...fnInfo.captures.map((c) => localValue(c, c.span || e.span)), ...args], e)
+        return call(fnInfo.id, name, [...fnInfo.captures.map((c) => localValue(c, c.span || e.span, false)), ...args], e)
       }
       function refNode(ref, e) {
         if (ref.kind === 'global') {
@@ -189,9 +211,10 @@ export function lowerProgram(program, version, builtinArity) {
 
       function liftFunction(fnId, name, captures, params, body, type, siblings = []) {
         if (!nodes[fnId]) nodes[fnId] = { id: fnId, type: 'function', custom: true, lambda: true, label: name, params: [...captures, ...params].map((p) => p.name), mounted: [...captures, ...params].map(() => null), scope: 'local', sourceHidden: true }
+        nodes[fnId].sourceOwner = owner
         locations[fnId] = { ...at(g, body.span), kind: 'lambda', owner }
         // Lifted group members see each other as functions over the same captures.
-        buildGraph(fnId, [...captures, ...params], body, null, siblings)
+        buildGraph(fnId, [...captures, ...params], body, null, siblings, captures.length)
         void type
       }
 
@@ -206,7 +229,8 @@ export function lowerProgram(program, version, builtinArity) {
           const equationId = row.clause !== undefined && e.label === g.name ? rowId : null
           if (equationId) {
             locations[equationId] = { ...at(g, row.span), kind: 'equation', owner }
-            nodes[rowId].label = `${g.name} · 방정식 ${row.clause + 1}`
+            nodes[rowId].label = `${nodes[owner].label} · 방정식 ${row.clause + 1}`
+            nodes[rowId].equationIndex = fn.equations.length
             fn.equations.push({ id: equationId, span: at(g, row.span), patterns: row.patSpans.map((s) => ({ span: at(g, s), text: g.file.source.slice(s.start, s.end) })) })
           }
           return { rowId, free, binders: row.binders, equationId, pats: row.pats }
@@ -241,10 +265,12 @@ export function lowerProgram(program, version, builtinArity) {
 
     const params = g.core.c === 'lam' ? g.core.params : []
     const body = g.core.c === 'lam' ? g.core.body : g.core
-    buildGraph(owner, params, body, g.scheme.type)
+    const resultType = params.reduce(type => type.kind === 'fun' ? type.to : type, g.scheme.type)
+    buildGraph(owner, params, body, resultType)
     if (!g.hidden) functions.push(fn)
   }
-  return { nodes, functionBodies, locations, functions }
+  for (const binder of Object.values(sourceBinders)) binder.referenceIds = bindingReferences.get(binder.id) || []
+  return { nodes, functionBodies, locations, functions, sourceBinders }
 }
 
 function patternData(p) {

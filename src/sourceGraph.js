@@ -36,13 +36,13 @@ export function compileSourceFiles(files,version=1){
     if(error.span){const file=program.files.find(f=>f.id===error.span.fileId);throw fileError(error.stage||'support',error.message,file,error.span)}
     throw error
   }
-  const {nodes,functionBodies,locations,functions}=lowered
+  const {nodes,functionBodies,locations,functions,sourceBinders}=lowered
   // Classes and instances name their methods' implementations by function node id.
   const node=key=>key&&`code:${version}:${key}`
   const classes=Object.fromEntries(Object.entries(program.engineClasses).map(([name,c])=>[name,{...c,methods:c.methods.map(m=>({...m,default:node(m.default)})),
     instances:c.instances.map(i=>({...i,methods:Object.fromEntries(Object.entries(i.methods).map(([m,k])=>[m,node(k)]))}))}]))
   const instances=Object.fromEntries(Object.entries(program.engineInstances).map(([cls,list])=>[cls,list.map(i=>({...i,methods:Object.fromEntries(Object.entries(i.methods).map(([m,k])=>[m,node(k)]))}))]))
-  const document={source:files[0].source,files:program.files.map(file=>({...file,moduleName:program.modules.find(m=>m.file.id===file.id)?.name||'Main'})),version,nodes,functionBodies,locations,functions,
+  const document={source:files[0].source,files:program.files.map(file=>({...file,moduleName:program.modules.find(m=>m.file.id===file.id)?.name||'Main'})),version,nodes,functionBodies,locations,functions,sourceBinders,
     types:program.types,classes,instances,enumTypes:program.enumTypes}
   // The graphs go through the app's own type pass too (it picks the class dictionaries).
   sourceEnvironment(document,()=>{

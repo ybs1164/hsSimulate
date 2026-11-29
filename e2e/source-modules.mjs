@@ -146,9 +146,15 @@ try {
   expect(await getValue('#code-module') === 'Example', 'stepping changed the target module')
   await shot('history-cross-file.png')
   const workerRuns = await js('window.workerRuns')
+  const position = await field('#code-history-position')
   await setSelect('#code-file-view','file:Example.hs')
-  expect(await getValue('#code-module') === 'Example' && await js(`document.querySelector('.code-result').dataset.result`) === '42' &&
+  expect(await getValue('#code-module') === 'Example' && await field('#code-history-position') === position &&
+    await js(`!document.querySelector('.code-result')`) &&
     await js('window.workerRuns') === workerRuns, 'view switched or restarted the evaluation')
+  await click('#code-stop-playback')
+  await wait(`document.querySelector('.code-result')?.dataset.result === '42'`, 'result not restored by advancing playback')
+  expect(await js('window.workerRuns') === workerRuns, 'replay launched another evaluation')
+  await setSelect('#code-file-view','file:Example.hs')
   const original = await getValue('#code-input')
   for (const [input, expected, key] of [['0','2','zero'],['(-3)','-4','negative']]) {
     await edit(original.replace('twice 20','twice ' + input))

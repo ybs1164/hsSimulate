@@ -142,7 +142,7 @@ function resolveInfix(items, fixityOf, fail) {
 
 // ---- Core --------------------------------------------------------------------
 let localSerial = 0
-const newLocal = (name, span) => ({ id: `v${++localSerial}`, name, span })
+const newLocal = (name, span, sourceKind) => ({ id: `v${++localSerial}`, name, span, sourceKind })
 const C = {
   lit: (lit, span) => ({ c: 'lit', lit, span }),
   local: (v, span) => ({ c: 'local', v, span }),
@@ -467,7 +467,7 @@ export function checkProgram(inputFiles) {
     function pattern(p, locals, bound) {
       const bind = (name, span) => {
         if (bound.some((v) => v.name === name)) fail(`패턴 변수 ${name}이(가) 중복됩니다.`, span, 'names')
-        const v = newLocal(name, span)
+        const v = newLocal(name, span, 'parameter')
         bound.push(v)
         locals.set(name, v)
         return v
@@ -475,7 +475,7 @@ export function checkProgram(inputFiles) {
       switch (p.k) {
         case 'pvar': return { p: 'var', v: bind(p.name, p.span), span: p.span }
         case 'pwild': return { p: 'wild', span: p.span }
-        case 'pas': { const v = bind(p.name, p.span); return { p: 'as', v, pat: pattern(p.pat, locals, bound), span: p.span } }
+        case 'pas': { const v = bind(p.name, { start: p.span.start, end: p.span.start + p.name.length }); return { p: 'as', v, pat: pattern(p.pat, locals, bound), span: p.span } }
         case 'plazy': { const before = bound.length; const inner = pattern(p.pat, locals, bound); return { p: 'lazy', pat: inner, vars: bound.slice(before), span: p.span } }
         case 'pbang': return { p: 'bang', pat: pattern(p.pat, locals, bound), span: p.span }
         case 'plit': {
@@ -654,7 +654,7 @@ export function checkProgram(inputFiles) {
         const rhsExpr = expr(s.e, scope)
         const inner = new Map(scope)
         if (s.pat.k === 'pvar') {
-          const v = newLocal(s.pat.name, s.pat.span)
+          const v = newLocal(s.pat.name, s.pat.span, 'parameter')
           inner.set(v.name, v)
           return apps(C.ref(builtinRef('bind'), s.span), [rhsExpr, C.lam([v], go(i + 1, inner), s.span)], s.span)
         }
@@ -792,7 +792,7 @@ export function checkProgram(inputFiles) {
       const vars = new Map()
       const entries = bindingsOf(decls, scope, (name) => name)
       for (const b of entries) {
-        const v = newLocal(b.name, b.nameSpan)
+        const v = newLocal(b.name, b.nameSpan, b.hidden ? undefined : 'local')
         vars.set(b.name, v)
         if (!b.hidden) scope.set(b.name, v)
       }

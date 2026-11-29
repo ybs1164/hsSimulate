@@ -1234,6 +1234,9 @@ export function createEvaluator(registry) {
   }
 
   let callDepth = 0, demandDepth = 0, applyDepth = 0, callSerial = 0, calls = 0, demands = 0, listSteps = 0, started = 0, activeEnv = null
+  // A delayed argument keeps the location where its thunk was created, even
+  // after it is captured by a closure or demanded from another call.
+  const sourceOrigins = registry.onSourceCall ? new WeakMap() : null
   function budget() {
     const limits = registry.executionLimits
     if (limits && (calls > limits.calls || demands > limits.nodes || listSteps > (limits.listSteps ?? 6000) || Date.now() - started > limits.milliseconds)) {
@@ -1323,7 +1326,8 @@ export function createEvaluator(registry) {
       owner.frameIndex++
     }
     const location = { callId: frame.callId, parentCallId: frame.parentCallId, functionId: callee, nodeId: output.source }
-    if (registry.onSourceCall) reportCall({ kind: 'enter', ...location, args,
+    if (sourceOrigins) reportCall({ kind: 'enter', ...location, args,
+      argOrigins: args.map(arg => sourceOrigins.get(arg) || null),
       site: caller?.nodeId ? { nodeId: caller.nodeId, functionId: caller.functionId, callId: caller.callId } : null })
     try {
       const value = force(nodeValue(body, output.source, frame))
@@ -1426,6 +1430,9 @@ export function createEvaluator(registry) {
         throw error
       }
     })
+    if (sourceOrigins && env.functionId) {
+      sourceOrigins.set(t, { functionId: env.functionId, callId: env.callId, nodeId: id })
+    }
     env.memo.set(id, t)
     return t
   }

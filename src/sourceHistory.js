@@ -1,6 +1,6 @@
 // Pure playback state. Every step can be applied and undone without an evaluator.
 export function createSourceHistory(onChange, { setTimer = setTimeout, clearTimer = clearTimeout } = {}) {
-  const calls = new Map(), nodes = new Map(), values = new Map(), undo = []
+  const calls = new Map(), children = new Map(), nodes = new Map(), values = new Map(), undo = []
   let steps = [], position = 0, timer = null
 
   function apply(event) {
@@ -10,7 +10,11 @@ export function createSourceHistory(onChange, { setTimer = setTimeout, clearTime
       map.set(key, value)
     }
     for (const [id, value] of event.values) write(values, id, value)
-    if (event.kind === 'enter') write(calls, event.callId, { ...event, status: 'running' })
+    if (event.kind === 'enter') {
+      write(calls, event.callId, { ...event, status: 'running' })
+      if (!children.has(event.parentCallId)) write(children, event.parentCallId, new Map())
+      write(children.get(event.parentCallId), event.callId, true)
+    }
     const call = calls.get(event.callId)
     if (call && event.kind === 'return') write(calls, event.callId, { ...call, status: 'done', value: event.value })
     if (call && event.kind === 'call-error') write(calls, event.callId, { ...call, status: 'error', message: event.message })
@@ -35,13 +39,16 @@ export function createSourceHistory(onChange, { setTimer = setTimeout, clearTime
   }
   return {
     calls, nodes, values,
+    *childCalls(parentCallId) {
+      for (const id of children.get(parentCallId)?.keys() || []) yield calls.get(id)
+    },
     get position() { return position },
     get length() { return steps.length },
     get event() { return steps[position - 1] },
     get playing() { return timer !== null },
     load(events) {
       pause()
-      calls.clear(); nodes.clear(); values.clear(); undo.length = 0
+      calls.clear(); children.clear(); nodes.clear(); values.clear(); undo.length = 0
       steps = events
       position = 0
     },
@@ -74,8 +81,9 @@ export function describeTraceValue(reference, values, name = id => id) {
     if (remaining-- <= 0 || depth >= 8) return '…'
     value = resolve(value)
     if (value === undefined) return '미평가'
-    if (typeof value === 'number') return String(value)
+    if (typeof value === 'number' || typeof value === 'bigint') return String(value)
     if (typeof value === 'boolean') return value ? 'True' : 'False'
+    if (typeof value === 'string') return JSON.stringify(value)
     if (value.failed) return '오류'
     if (value.omitted) return '…'
     if (value.open) return '빈 슬롯'
@@ -83,6 +91,9 @@ export function describeTraceValue(reference, values, name = id => id) {
       const captures = value.captures.flatMap((argument, index) =>
         argument.open ? [] : [`#${index + 1} ${format(argument, depth + 1)}`])
       return `함수 값 ${name(value.callee)}${captures.length ? ` (캡처 ${captures.join(', ')})` : ''}`
+    }
+    if (value.constructorName) {
+      return [value.constructorName, ...value.fields.map(field => format(field, depth + 1))].join(' ')
     }
     if (value.nil) return '[]'
     const items = []

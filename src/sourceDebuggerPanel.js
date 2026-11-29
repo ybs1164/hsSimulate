@@ -1,10 +1,25 @@
 import { describeTraceValue } from './sourceHistory.js'
+import { scopeName, sourceArgumentOrigin } from './sourceScope.js'
+
+export function addArgumentOrigin(host, origin, destination, onClick) {
+  if (!origin) return
+  const route = document.createElement('div')
+  route.className = 'code-argument-origin'
+  const from = document.createElement('button')
+  from.type = 'button'
+  from.className = 'code-origin-link'
+  from.textContent = origin.label
+  from.setAttribute('aria-label', `인자 출발 위치 · ${origin.label}`)
+  from.onclick = () => onClick(origin)
+  route.append(from, ` → ${destination}`)
+  host.append(route)
+}
 
 export function addTraceInspector(host, documentModel, history, selectedCallId, actions) {
   if (!history.length) return
   const section = document.createElement('section')
   section.className = 'code-trace-inspector'
-  const name = id => documentModel.nodes[id]?.label || id
+  const name = id => scopeName(documentModel, id)
   const show = ref => describeTraceValue(ref, history.values, name)
   const call = history.calls.get(selectedCallId)
   const label = document.createElement('label')
@@ -32,15 +47,23 @@ export function addTraceInspector(host, documentModel, history, selectedCallId, 
       return definition
     }
     field('호출', `#${call.callId} ${name(call.functionId)}`)
-    field('부모', call.parentCallId ? `#${call.parentCallId} ${name(history.calls.get(call.parentCallId)?.functionId || '')}` : '최상위')
+    field('기록상 부모', call.parentCallId ? `#${call.parentCallId} ${name(history.calls.get(call.parentCallId)?.functionId || '')}` : '최상위')
     const def = documentModel.nodes[call.functionId]
     const owner = documentModel.functions.find(fn => fn.id === (def.sourceOwner || call.functionId))
     const eq = owner?.equations?.find(row => row.id === (call.equationId || (def.sourceOwner && call.functionId)))
     if (eq) field('선택 방정식', `${owner.equations.indexOf(eq) + 1} · ${eq.patterns.map(p => p.text).join(' ')}`)
     else if (owner?.equations?.length) field('선택 방정식', '아직 선택되지 않음')
     for (const [i, arg] of call.args.entries()) {
-      const item = field(def.params[i] || `인자 ${i + 1}`, show(arg))
+      const parameter = def.params[i] || `인자 ${i + 1}`
+      const item = field(parameter, show(arg))
       item.dataset.traceArg = def.params[i] || String(i + 1)
+      const origin = sourceArgumentOrigin(documentModel, history, call.argOrigins?.[i])
+      if (origin) {
+        const route = document.createElement('dd')
+        route.className = 'code-trace-route'
+        addArgumentOrigin(route, origin, parameter, actions.origin)
+        details.append(route)
+      }
     }
     field('상태', { running: '평가 중', done: '반환됨', error: '오류' }[call.status])
     const result = field('반환값', call.status === 'error' ? call.message : show(call.value))

@@ -11,7 +11,7 @@ export function createSourceTrace(limit = SOURCE_DEBUG_STEPS) {
 
   function reference(value, depth = 0) {
     if (value === null) return { open: true }
-    if (typeof value === 'number' || typeof value === 'boolean') return value
+    if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint' || typeof value === 'string') return value
     if (!value || typeof value !== 'object') return { omitted: true }
     if (identities.has(value)) return { ref: identities.get(value) }
     if (depth >= 110 || references >= MAX_VALUE_REFERENCES) {
@@ -27,6 +27,8 @@ export function createSourceTrace(limit = SOURCE_DEBUG_STEPS) {
     let snapshot
     if (value.kind === 'data' && value.type === 'List') {
       snapshot = value.ctorIndex === 0 ? { nil: true } : { cell: value.args.map(child) }
+    } else if (value.kind === 'data') {
+      snapshot = { constructorName: value.ctor, fields: value.args.slice(0, 100).map(child) }
     } else if (value.kind === 'closure') {
       snapshot = { callee: value.callee, captures: value.args.slice(0, 100).map(child) }
     } else snapshot = { omitted: true }

@@ -153,7 +153,7 @@ try {
   }
   const selectedCases=process.env.HS_LIST_CASES?.split(',')
   for(const c of manifest.cases.filter(c=>!selectedCases||selectedCases.includes(c.id.slice(0,2)))){
-    const raw=readFileSync(new URL(c.file,fixtures),'utf8')
+    const raw=readFileSync(new URL(c.file,fixtures),'utf8').replace(/\r\n/g,'\n')
     await checkRow(report.originals,{id:c.id,expected:c.checks[0].expected},async row=>{
       expect((await paste(raw)).state==='ready','original conversion failed')
       row.value=(await evaluate(c.checks[0].expected)).value;row.screenshot=c.id+'-result.png';await shot(row.screenshot)
