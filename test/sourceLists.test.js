@@ -92,8 +92,9 @@ test('total nested-preview budget stops before demanding an unnecessary outer ta
   assert.ok(!r.allEvents.some(e=>e.functionId?.endsWith(':loop')))
 })
 test('lazy fold and productive lists remain bounded, with normal recovery',()=>{
-  const deep=run(value('Int',`foldl (+) 0 [${Array(250).fill('1').join(',')}]`))
-  assert.match(deep.error.message,/제한/);assert.doesNotMatch(deep.error.message,/Recursion too deep|stack/i)
+  // A long lazy accumulator chain is forced to the end, as in GHC.
+  const deep=run(value('Int',`foldl (+) 0 [${Array(900).fill('1').join(',')}]`))
+  assert.equal(deep.error,undefined);assert.equal(deep.value,900)
   const bounded=run('ones :: [Int]\nones = 1 : ones\n'+value('[Int]','ones'))
   assert.equal(bounded.error,undefined);assert.equal(bounded.value.items.length,100);assert.ok(sourceValueTruncated(bounded.value))
   const infinite=run('ones :: [Int]\nones = 1 : ones\n'+value('Int','foldl (+) 0 ones'))

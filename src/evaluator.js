@@ -43,6 +43,10 @@ class Thunk {
     this.done = false
     this.running = false
     this.value = undefined
+    // Stack switching (below): the call frames this thunk's computation made,
+    // reused when an interrupted computation is run again.
+    this.frames = null
+    this.frameIndex = 0
   }
 }
 const delay = (compute) => new Thunk(compute)
@@ -63,28 +67,76 @@ function notifyThunk(thunk, value, failed = false) {
   try { notify(value, failed) } catch { /* Diagnostics cannot affect evaluation. */ }
 }
 
+// Stack switching. Lazy evaluation nests one JS frame group per demanded
+// thunk, so deep recursion (len of a long list, a lazy foldl accumulator)
+// would overflow the JS stack long before Haskell's. When the thunks being
+// forced nest `switchDepth` deep, the innermost demand is abandoned
+// (StackSwitch unwinds to the outermost force, resetting each `running`
+// thunk without memoizing anything) and the outermost force evaluates the
+// pending thunks deepest-first, each on a fresh stack, before retrying.
+// Evaluation is pure, so a retried thunk makes the same calls in the same
+// order; `call` hands it back the frames (and so the memoized node thunks)
+// of its interrupted attempt, and the retry finds the deep results done.
+// Only on while `guarded` runs an evaluator with `stackSwitching`.
+class StackSwitch {
+  constructor(chain) { this.chain = chain }
+}
+const forcing = []
+let switchDepth = 0
+const SWITCH_STRIDE = 0.5
+
 function forceOne(t) {
   if (t.done) return t.value
   if (t.running) throw new EvalError('A value depends on itself (infinite loop)')
+  if (switchDepth && forcing.length >= switchDepth) throw new StackSwitch([...forcing, t])
   t.running = true
+  t.frameIndex = 0
+  forcing.push(t)
   try {
     t.value = t.compute()
     t.done = true
     t.compute = null
+    t.frames = null
     notifyThunk(t, t.value)
   } catch (error) {
-    notifyThunk(t, undefined, true)
+    if (!(error instanceof StackSwitch)) {
+      t.frames = null
+      notifyThunk(t, undefined, true)
+    }
     throw error
   } finally {
     t.running = false
+    forcing.pop()
   }
   return t.value
 }
 
 export function force(v) {
-  while (v instanceof Thunk) v = forceOne(v)
-  return v
+  if (!switchDepth || forcing.length) {
+    while (v instanceof Thunk) v = forceOne(v)
+    return v
+  }
+  // The outermost force: a stack of pending thunks, deepest on top.
+  const pending = [v]
+  const stride = Math.max(1, Math.floor(switchDepth * SWITCH_STRIDE))
+  for (;;) {
+    try {
+      let x = pending[pending.length - 1]
+      while (x instanceof Thunk) x = forceOne(x)
+      pending.pop()
+      if (!pending.length) return x
+    } catch (error) {
+      if (!(error instanceof StackSwitch)) throw error
+      const { chain } = error
+      for (let i = stride; i < chain.length - 1; i += stride) pending.push(chain[i])
+      pending.push(chain[chain.length - 1])
+    }
+  }
 }
+
+/** The thunk whose computation is running now (its calls' frames are kept for a retry). */
+const currentThunk = () => (switchDepth ? forcing[forcing.length - 1] : undefined)
+const isStackSwitch = (error) => error instanceof StackSwitch
 
 export function isClosure(v) {
   return v !== null && typeof v === 'object' && v.kind === 'closure'
@@ -377,7 +429,10 @@ export function createEvaluator(registry) {
           const previous=acc,element=l.args[0]
           acc=delay(()=>applyValue(f,[previous,element],caller))
         }
-        return force(acc)
+        // Returned unforced: whoever demands it forces the chain, so a stack
+        // switch inside the chain retries those thunks, not this loop (which
+        // would build a fresh chain each time).
+        return acc
       }
       let acc = z
       for (let l = list(xs); l.ctorIndex === 1; l = list(l.args[1])) acc = now(applyValue(f, [acc, l.args[0]]))
@@ -1179,8 +1234,19 @@ export function createEvaluator(registry) {
     if (!output?.source || !body[output.source]) throw new EvalError(`${def.label}: Output is not connected`)
     if (registry.executionLimits && callDepth >= registry.executionLimits.depth) throw new EvalError('재귀 호출 깊이 제한을 초과했습니다. 계산을 중단했습니다.')
     callDepth++
-    const frame = { args, memo: new Map(), dicts, elab: elab?.forFunction(callee) || {},
-      callId: ++callSerial, parentCallId: caller?.callId ?? 0, functionId: callee }
+    // A retried thunk (stack switching) makes this same call again: reuse its frame.
+    const owner = currentThunk()
+    const kept = owner?.frames?.[owner.frameIndex]
+    const frame = kept && kept.functionId === callee && kept.args.length === args.length && kept.args.every((a, i) => a === args[i])
+      ? kept
+      : { args, memo: new Map(), dicts, elab: elab?.forFunction(callee) || {},
+        callId: ++callSerial, parentCallId: caller?.callId ?? 0, functionId: callee }
+    if (owner) {
+      owner.frames ??= []
+      owner.frames.length = owner.frameIndex
+      owner.frames.push(frame)
+      owner.frameIndex++
+    }
     const location = { callId: frame.callId, parentCallId: frame.parentCallId, functionId: callee, nodeId: output.source }
     if (registry.onSourceCall) reportCall({ kind: 'enter', ...location, args,
       site: caller?.nodeId ? { nodeId: caller.nodeId, functionId: caller.functionId, callId: caller.callId } : null })
@@ -1189,7 +1255,7 @@ export function createEvaluator(registry) {
       if (registry.onSourceCall) reportCall({ kind: 'return', ...location, value })
       return value
     } catch (error) {
-      if (registry.onSourceCall) reportCall({ kind: 'call-error', ...location, message: error.message })
+      if (registry.onSourceCall && !isStackSwitch(error)) reportCall({ kind: 'call-error', ...location, message: error.message })
       throw error
     } finally { callDepth-- }
   }
@@ -1278,6 +1344,7 @@ export function createEvaluator(registry) {
         emit('done', registry.onSourceCall ? { value } : {})
         return value
       } catch (error) {
+        if (isStackSwitch(error)) throw error // interrupted, not failed: it runs again
         const origin = !observer.errors.has(error)
         observer.errors.add(error)
         emit('error', { message: error.message || String(error), origin })
@@ -1407,17 +1474,19 @@ export function createEvaluator(registry) {
   }
 
   function guarded(run, graph = null, onNode = null) {
-    const previousTrace = trace
+    const previousTrace = trace, previousSwitch = switchDepth
     trace = typeof onNode === 'function' ? { onNode, errors: new Set() } : null
     steps = 0; callDepth = 0; demandDepth = 0; applyDepth = 0; listSteps = 0; activeEnv = null; callSerial = 0; calls = 0; demands = 0; started = Date.now()
+    switchDepth = registry.executionLimits?.stackSwitch || 0
     try {
       elab = registry.elaboration?.(graph) || null
       return run()
     } catch (e) {
-      if (e instanceof RangeError) throw new EvalError('Recursion too deep')
+      if (e instanceof RangeError) throw new EvalError(registry.sourceEvaluation ? 'JS 스택 한도를 넘었습니다. 계산을 중단했습니다.' : 'Recursion too deep')
       throw e
     } finally {
       trace = previousTrace
+      switchDepth = previousSwitch
     }
   }
 }

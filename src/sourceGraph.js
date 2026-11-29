@@ -11,7 +11,10 @@ import { createSourceTrace } from './sourceTrace.js'
 import { validateSourceFiles } from './sourceFiles.js'
 
 const isolated=fn=>withDynamicClasses([],()=>withDynamicInstances([],fn))
-export const SOURCE_LIMITS=Object.freeze({depth:48,demandDepth:128,calls:6000,nodes:6000,listSteps:6000,milliseconds:1500,events:20000,output:100000,actions:20000})
+// Recursion depth is not limited: thunks nested `stackSwitch` deep continue on
+// a fresh JS stack (evaluator.js). `depth`/`demandDepth` bound one such stack
+// segment only; the work budgets and the time limit end runaway recursion.
+export const SOURCE_LIMITS=Object.freeze({stackSwitch:150,depth:1000,demandDepth:1000,calls:200000,nodes:200000,listSteps:200000,milliseconds:1500,events:200000,output:100000,actions:20000})
 export function sourceIntegerDivision(a,b,remainder) {
   const x=BigInt(a),y=BigInt(b);let q=x/y
   if(x%y!==0n&&(x<0n)!==(y<0n))q--
