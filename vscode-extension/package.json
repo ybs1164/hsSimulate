@@ -1,0 +1,64 @@
+{
+  "name": "hs-simulate",
+  "displayName": "hs simulate",
+  "description": "Visualize Haskell code as a lazy-evaluation graph: structure, function calls, step-by-step execution history and errors.",
+  "version": "0.1.0",
+  "publisher": "ybs1164",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/ybs1164/hsSimulate.git"
+  },
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "categories": [
+    "Visualization",
+    "Debuggers",
+    "Programming Languages"
+  ],
+  "keywords": [
+    "haskell",
+    "graph",
+    "lazy evaluation",
+    "debugger",
+    "visualization"
+  ],
+  "main": "./extension.js",
+  "contributes": {
+    "commands": [
+      {
+        "command": "hsSimulate.open",
+        "title": "Open hs simulate",
+        "category": "hs simulate"
+      },
+      {
+        "command": "hsSimulate.openFile",
+        "title": "Show Haskell File as Graph",
+        "category": "hs simulate",
+        "icon": "$(type-hierarchy)"
+      }
+    ],
+    "menus": {
+      "editor/title": [
+        {
+          "command": "hsSimulate.openFile",
+          "when": "resourceExtname == .hs",
+          "group": "navigation"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "hsSimulate.openFile",
+          "when": "resourceExtname == .hs",
+          "group": "navigation"
+        }
+      ],
+      "commandPalette": [
+        {
+          "command": "hsSimulate.openFile",
+          "when": "editorLangId == haskell || resourceExtname == .hs"
+        }
+      ]
+    }
+  }
+}

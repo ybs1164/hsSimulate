@@ -11,7 +11,9 @@
     "test:e2e": "node e2e/ui-only.mjs",
     "test:source-ui": "node e2e/source-code.mjs",
     "test:source-timeout": "node e2e/source-timeout.mjs",
-    "test:source-lists": "node e2e/source-lists.mjs"
+    "test:source-lists": "node e2e/source-lists.mjs",
+    "build:vscode": "vite build --base ./ --outDir vscode-extension/media --emptyOutDir",
+    "package:vscode": "npm run build:vscode && cd vscode-extension && npx --yes @vscode/vsce package --skip-license"
   },
   "devDependencies": {
     "vite": "^7.1.7"

@@ -2,3 +2,5 @@ node_modules/
 dist/
 .capture-browser/
 .claude/worktrees/
+vscode-extension/media/
+*.vsix

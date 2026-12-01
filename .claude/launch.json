@@ -22,6 +22,20 @@
         "--strictPort"
       ],
       "port": 5181
+    },
+    {
+      "name": "vscode-webview-harness",
+      "runtimeExecutable": "npx",
+      "runtimeArgs": [
+        "vite",
+        "preview",
+        "--outDir",
+        "vscode-extension",
+        "--port",
+        "5191",
+        "--strictPort"
+      ],
+      "port": 5191
     }
   ]
 }

@@ -61,6 +61,7 @@ Haskell 코드의 구조·함수 관계·계산 과정과 오류를 시각적으
 - `e2e/ui-only.mjs`: UI만으로 게임을 만드는 브라우저 e2e 테스트.
 - `src/project.js`: 프로젝트 직렬화(선언 그래프 배치 `layouts` 포함)·불러오기·실행 취소 기록.
 - `src/style.css`: 레이아웃과 반응형 스타일.
+- `vscode-extension/`: VS Code 확장(웹뷰). `npm run build:vscode`가 앱을 `media/`로 빌드하고(`--base ./`, git 제외) `extension.js`가 CSP·nonce를 넣어 그대로 띄운다. `media-shim/webview-shim.js`가 웹뷰 차이를 맞춘다: 계산 Worker는 원본을 페이지에 넣어 blob으로 시작, `a.download` blob은 저장 대화상자로, 편집기의 .hs는 코드 탭 붙여넣기 → 변환. `npm run package:vscode`로 .vsix.
 
 ## 기초 함수
 기초 함수(`zero`, `add`, `identity`, `apply`, `compose`, `isZero`, `ifThenElse`)는 수정하지 않는다.
