@@ -11,7 +11,7 @@ Haskell 코드의 구조·함수 관계·계산 과정과 오류를 그래프로
 1. 왼쪽 편집기에 코드를 쓰거나 붙여 넣고 **그래프로 변환**을 누릅니다. 진입점(`main :: IO ()`, 없으면 `result` 같은 인자 없는 값)의 그래프가 열립니다.
 2. 호출은 이름과 인자마다 슬롯이 있는 알약(ƒ 호출 · λ 함수 값), 매개변수(x)·리터럴(#·Aa)·Output(→), 참조는 `↪ x` 칩이며, 블록 아래에 타입 칩이 붙습니다. 블록을 누르면 **변환된 원문**에서 그 범위가 강조됩니다.
 3. 호출 블록을 두 번 누르면 그 호출(실행 기록이 있으면) 또는 정의로 들어가고, λ·do 블록의 나머지는 그 본문으로 들어갑니다. 경로의 **← 코드**로 돌아옵니다.
-4. 상단 **실행 main**(값이면 **평가 result**, Ctrl/⌘+Enter)으로 실행합니다. 블록에 반환값 칩(`= 8`)이 붙고, Inspector의 **호출 관계**에서 호출마다 인자·반환값·호출 위치를 봅니다. `getLine`은 Inspector의 입력 칸에서 답합니다.
+4. 상단 **실행 main**(값이면 **평가 result**, Ctrl/⌘+Enter)으로 실행합니다. 블록에 반환값 칩(`= 8`)이 붙고, 속성(Inspector)에는 보고 있는 함수와 결과(IO면 표준 출력)만 나옵니다. `getLine`은 속성의 입력 칸에서 답합니다.
 
 ```haskell
 add :: Int -> Int -> Int
@@ -26,8 +26,7 @@ result = add 3 5
 - **연결**: 블록 오른쪽 출력 포트를 다른 블록의 슬롯이나 Output으로 끌어 놓습니다. 변수(매개변수·참조)는 그 이름이 복사되고, 다른 식은 그 자리로 옮겨지며 원래 자리는 구멍 `_`이 됩니다(Alt/Ctrl을 누르면 복사).
 - **구멍 `_`**: 빈 슬롯은 코드의 `_`입니다. 타입 검사는 통과하고(모호한 타입은 GHCi처럼 `()`·`[]`·`IO`로 디폴팅), 실행 중 그 값을 요구하면 “구멍 _” 오류가 납니다.
 - **넣기**: 사이드바 라이브러리의 값·함수·생성자를 슬롯에 끌어 놓으면 그 자리를 채우고(`map _ _`처럼 인자마다 구멍), 블록 위에 놓으면 그 블록을 첫 구멍에 넣어 감쌉니다(`negate (f x)`). 누르면 편집기의 커서 위치에 들어갑니다.
-- **지우기**: 블록을 고르고 Delete(또는 Inspector의 **지우기**)를 누르면 그 식이 `_`가 됩니다.
-- **리터럴·인자**: Inspector에서 수·문자열·Char 리터럴의 값을 고치고, **인자 하나 더 (_)**로 인자를 늘립니다.
+- **지우기**: 블록을 고르고 Delete를 누르면 그 식이 `_`가 됩니다.
 - **정의**: 시그니처 카드의 **시그니처**로 타입을, **+ 매개변수**로 모든 방정식에 매개변수를 더합니다. 사이드바의 **+ 함수 / + 타입 / + 클래스**로 새 선언을 덧붙입니다.
 - **배치**: 블록을 끌어 옮길 수 있습니다(코드는 그대로, 위치는 브라우저에 저장).
 
@@ -85,7 +84,7 @@ VS Code 확장(`vscode-extension/`)은 `npm run build:vscode`로 앱을 웹뷰�
 - `src/sourceUndo.js`: 코드 텍스트의 실행 취소 기록
 - `src/hsLexer.js`, `src/hsParser.js`, `src/hsCheck.js`, `src/hsLower.js`, `src/hsPrelude.js`: Haskell 어휘·구문·검사·타입 추론·그래프 낮추기·표준 모듈 이름
 - `src/sourceGraph.js`, `src/sourceWorker.js`, `src/sourceRunner.js`: 컴파일·평가·Worker 실행·시간 제한·게임 세션 연결
-- `src/sourceTrace.js`, `src/sourceHistory.js`, `src/sourceDebuggerPanel.js`, `src/sourceScope.js`: 실행 기록과 Inspector의 호출 관계
+- `src/sourceTrace.js`, `src/sourceHistory.js`, `src/sourceScope.js`: 실행 기록(블록의 상태·값 칩)과 변수 선언·참조 강조
 - `src/evaluator.js`, `src/typedEvaluator.js`, `src/ioRuntime.js`, `src/runtime.js`: 지연 평가 그래프 실행기, IO 런타임, 게임 런타임
 - `src/typeSystem.js`, `src/classEnv.js`, `src/numericClasses.js`, `src/categoryClasses.js`, `src/inferGraph.js`: 타입 엔진·클래스 해소·숫자/카테고리 클래스·그래프 타입 패스
 - `src/player.js`, `src/exportHtml.js`: 위젯 렌더러·독립 플레이어와 HTML 번들러

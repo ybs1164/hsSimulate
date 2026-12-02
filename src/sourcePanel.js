@@ -2,9 +2,7 @@ import { formatSourceValue, sourceValueTruncated } from './sourceValue.js'
 import { SourceDocument, SOURCE_STORAGE_KEY, SOURCE_FILES_STORAGE_KEY } from './sourceDocument.js'
 import { readSelectedSourceFiles } from './sourceFiles.js'
 import { createSourceRunner } from './sourceRunner.js'
-import { sourceLocation } from './sourceParser.js'
 import { createSourceHistory, describeTraceValue } from './sourceHistory.js'
-import { addArgumentOrigin, addTraceInspector } from './sourceDebuggerPanel.js'
 import { renderSourceBody } from './sourceGraphView.js'
 import { typeChainHtml } from './sourceTypeChain.js'
 import { createTextHistory } from './sourceUndo.js'
@@ -15,8 +13,8 @@ import { buildPlayerHtml, PLAYER_MODULES } from './exportHtml.js'
 import { elaborationData } from './typedEvaluator.js'
 import { createLibrary, DECLARATION_TEMPLATES } from './sourceLibrary.js'
 import { compileSource, compileSourceFiles, sourceEnvironment } from './sourceGraph.js'
-import { EditError, addDefinition, addParameter, connect as connectNodes, deleteNode, fillSlot, isApplication, literalKind, literalText, nodeText, replaceNode, setSignature, slotRange, wrapNode, editableNode } from './sourceEdit.js'
-import { scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
+import { EditError, addDefinition, addParameter, connect as connectNodes, deleteNode, fillSlot, setSignature, slotRange, wrapNode } from './sourceEdit.js'
+import { scopeName, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
 const unversioned = id => id?.replace(/^code:\d+:/, '')
 const NEW_SOURCE = 'main :: IO ()\nmain = putStrLn "Hello, Haskell!"\n'
@@ -40,7 +38,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         <button type="button" class="tool-button" id="code-open-files">.hs 열기</button>
         <input type="file" id="code-file-input" aria-label=".hs 파일 선택" accept=".hs" multiple hidden>
       </div>
-      <label id="code-input-label" for="code-input" class="code-visually-hidden">편집 원문</label><textarea id="code-input" wrap="off" spellcheck="false" aria-describedby="code-support"></textarea>
+      <label id="code-input-label" for="code-input" class="code-visually-hidden">편집 원문</label><textarea id="code-input" wrap="off" spellcheck="false"></textarea>
     </div>
     <div id="code-file-controls" hidden>
       <label for="code-file-view">현재 보고 있는 파일</label>
@@ -55,7 +53,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     <details id="code-preview-details"><summary id="code-preview-version">변환된 원문 · 아직 변환되지 않음</summary>
       <pre id="code-source-preview" tabindex="0" aria-label="변환된 원문"></pre>
     </details>
-    <details id="code-support"><summary>지원 범위와 제한</summary><p>Haskell 2010 대부분: 레이아웃, 가드·where·let·case·do·λ·섹션·리스트 내포·범위, 튜플, data/newtype/레코드/type/class/instance·deriving, 연산자 정의·고정성, 타입 추론·타입 클래스·디폴팅, Int(64비트)/Integer/Double, Prelude와 Data.List·Data.Char·Data.Maybe·Control.Monad·System.IO·Text.Read·System.Random 일부, getLine, 그리고 게임용 import Game(play·program·위젯·그림). 외부 패키지·GHC 확장·다중 매개변수 클래스는 지원하지 않습니다. 식의 _ 는 구멍(그래프의 빈 슬롯)으로, 실행 중 요구되면 오류입니다.</p><p>코드가 원본이고 그래프 편집은 코드를 다시 씁니다(컴파일되는 편집만). 로컬 .hs 파일은 파일 12개·파일당 40,000자·전체 120,000자까지, module·export·import(한정·별칭·hiding·목록)를 지원합니다. Graph JS 실행이며 GHC 실행이 아닙니다. 호출·노드·리스트 검사 각 200,000회, 계산 1.5초(Worker 강제 종료 4초), 탐색 기록 4,000단계·값 참조 10,000개, 리스트 표시는 앞 100개·총 300개·중첩 8단계까지입니다.</p></details>
     `
   sidebar.querySelector('.side-heading').after(pane)
   const input = pane.querySelector('textarea'), status = pane.querySelector('#code-status'), preview = pane.querySelector('pre')
@@ -242,18 +239,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     highlight(history.event?.span || null)
     renderSource(); renderInspector(); renderPlayback()
   }
-  function showOrigin(origin) {
-    history.pause(false)
-    const { functionId, callId, node } = origin
-    selectedCallId = callId
-    showPosition(functionId, callId, origin.range)
-    selectGraphNode(functionId, node, node.id)
-    onShowGraph()
-    const target = surface.querySelector(`[data-code-node="${CSS.escape(node.id)}"]`)
-    target?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    target?.focus({ preventScroll: true })
-  }
-
   function syncFileView() {
     input.value = model.draft
     syncHistory()
@@ -533,40 +518,13 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       preview.scrollTop = Math.max(0, top - preview.clientHeight / 3)
     }
   }
+  // The inspector: the function on screen and its result — nothing else.
   function renderInspector() {
     inspector.replaceChildren()
     const heading = document.createElement('h2')
     // All user source is inserted as text, never HTML.
-    heading.textContent = selectedNode ? `노드 · ${selectedNode.node.label}` : viewFunction() ? functionName(viewFunction()) : '코드 분석'; inspector.append(heading)
-    const text = value => { const p = document.createElement('p'); p.textContent = value; inspector.append(p); return p }
-    addNodeEditor()
-    const binding = selectedNode?.binding
-    if (binding) {
-      const { declaration } = binding
-      const destination = `${scopeName(model.document, binding.bodyId)} · ${declaration.name}`
-      const call = binding.callId == null ? '' : ` · 호출 #${binding.callId}`
-      const settled = history.nodes.get(`${binding.callId}:${binding.anchorId}`)
-      const value = call ? ` · 현재 값 ${showTrace(binding.value ?? settled?.value)}` : ''
-      const kind = declaration.kind === 'parameter' ? '매개변수' : '지역 변수'
-      const capture = binding.capture ? ' · 캡처' : ''
-      const field = text(`${scopeName(model.document, declaration.bodyId)}의 ${kind} ${declaration.name}${capture}${call}${value}`)
-      field.className = 'code-binding-detail'
-      const origin = sourceArgumentOrigin(model.document, history, binding.origin)
-      addArgumentOrigin(inspector, origin, destination + call, showOrigin)
-    } else if (!selectedNode) {
-      text(model.stale ? '이전 변환 그래프입니다. 최신 코드는 재변환해야 평가할 수 있습니다.' : current()?.arity ? '매개변수가 있는 함수입니다. 인자가 없는 값에서 호출해 평가하세요.' : '상단 실행 버튼으로 실행합니다. 호출 노드를 두 번 누르면 그 호출의 본문(없으면 정의)으로 들어갑니다.')
-    }
-    if (model.highlight && !model.stale) {
-      const range = model.highlight, file = model.sourceFile(range.fileId), source = file?.source || ''
-      const start = sourceLocation(source, range.start), end = sourceLocation(source, range.end)
-      text(`${file?.name ? file.name + ' · ' : ''}원문 v${range.version} · ${start.line}:${start.column}–${end.line}:${end.column} · ${range.kind}`)
-      const pre = document.createElement('pre'); pre.textContent = source.slice(range.start, range.end); inspector.append(pre)
-      if (range.targetDefinition) {
-        const button = document.createElement('button'); button.type = 'button'; button.className = 'tool-button'; button.textContent = '호출한 함수 정의로 이동'
-        button.onclick = () => openDefinition(range.targetDefinition)
-        inspector.append(button)
-      }
-    }
+    heading.textContent = viewFunction() ? functionName(viewFunction()) : '코드'
+    inspector.append(heading)
     // main is waiting for a line of input (getLine): its output so far, and where to type.
     if (stdin) {
       const label = document.createElement('label'); label.textContent = '표준 출력 (IO) · 입력 대기 중'
@@ -585,51 +543,20 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       inspector.append(label, out, form)
       queueMicrotask(() => field.focus())
     }
-    if (model.result) {
-      const visibleBody = selectedNode?.bodyId || step?.bodyId
-      const frame = history.calls.get(frameId)
-      const node = visibleBody === frame?.functionId && history.nodes.get(frameId + ':' + (selectedNode?.node.id || step?.nodeId))
-      if (node?.phase === 'done') {
-        text('이 단계의 노드 값 · ' + describeTraceValue(node.value, history.values, id => model.document.nodes[id]?.label || id))
-      } else if (node?.phase === 'error') {
-        text('이 단계의 오류 · ' + node.message)
-      }
-      if (history.position === history.length) {
-        const result = text(model.result.error ? '최종 오류 · ' + model.result.error.message : `최종 Graph JS 결과: ${show(model.result.value)}`)
-        if (model.result.debug?.omitted) result.append(' · 나머지 실행 기록 생략')
-        if(sourceValueTruncated(model.result.value))result.append(' · 표시 일부 생략 (전체 값의 계산 완료를 뜻하지 않음)')
-        result.dataset.truncated=String(sourceValueTruncated(model.result.value))
-        result.className = 'code-result'; result.dataset.result = model.result.error ? 'error' : show(model.result.value)
-        result.setAttribute('role', 'status')
-        if (typeof model.result.output === 'string') {
-          const label = document.createElement('label'); label.textContent = '표준 출력 (IO)'
-          const out = document.createElement('pre'); out.className = 'code-output'; out.textContent = model.result.output || '(출력 없음)'
-          inspector.append(label, out)
-        }
-      }
-      addTraceInspector(inspector, model.document, history, selectedCallId, {
-        pause() { history.pause(false); renderPlayback() },
-        select(id) { showCall(history.calls.get(id)); inspector.querySelector('#code-trace-call')?.focus() },
-        definition: call => showCall(call), site: call => showCall(call, true), origin: showOrigin,
-      })
-      const equations=new Map((model.document?.functions||[]).flatMap(fn=>(fn.equations||[]).map((eq,i)=>[eq.id,{name:fn.name,index:i+1,calls:new Set()}])))
-      for(const call of history.calls.values())equations.get(call.functionId)?.calls.add(call.callId)
-      const entered=[...equations.values()].filter(eq=>eq.calls.size)
-      if(entered.length){
-        const details=document.createElement('details');details.className='code-equation-trace'
-        const summary=document.createElement('summary');summary.textContent='실제 진입한 방정식 · 호출별 기록';details.append(summary)
-        for(const eq of entered.slice(0,40)){const p=document.createElement('p');p.textContent=`${eq.name} · 방정식 ${eq.index}: ${eq.calls.size}개 호출`;details.append(p)}
-        if(entered.length>40)details.append('나머지 방정식 표시는 생략했습니다.')
-        inspector.append(details)
-      }
-      if(model.result.error?.callSpan && history.position === history.length){
-        const button=document.createElement('button');button.type='button';button.className='tool-button';button.textContent='오류가 전달된 호출 위치'
-        button.onclick=()=>{const range=model.result.error.callSpan;history.pause(false);previewDetails.open=true;showPosition(range.owner,null,range)};inspector.append(button)
+    if (model.result && history.position === history.length) {
+      const result = document.createElement('p')
+      result.textContent = model.result.error ? '오류 · ' + model.result.error.message : `결과: ${show(model.result.value)}`
+      if (sourceValueTruncated(model.result.value)) result.append(' · 표시 일부 생략')
+      result.dataset.truncated = String(sourceValueTruncated(model.result.value))
+      result.className = 'code-result'; result.dataset.result = model.result.error ? 'error' : show(model.result.value)
+      result.setAttribute('role', 'status')
+      inspector.append(result)
+      if (typeof model.result.output === 'string') {
+        const label = document.createElement('label'); label.textContent = '표준 출력 (IO)'
+        const out = document.createElement('pre'); out.className = 'code-output'; out.textContent = model.result.output || '(출력 없음)'
+        inspector.append(label, out)
       }
     }
-  }
-  function showTrace(reference) {
-    return describeTraceValue(reference, history.values, id => scopeName(model.document, id))
   }
 
   // ---- Editing the code from the graph -------------------------------------
@@ -737,50 +664,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     const { bodyId, node } = selectedNode
     applyEdit(bodyId, (d, s) => deleteNode(d, s, bodyId, node.id))
   })
-  /** The inspector's controls for changing the selected node's code. */
-  function addNodeEditor() {
-    if (!selectedNode || model.stale) return
-    const { bodyId, node } = selectedNode, doc = model.document
-    const source = sourceOf(doc, bodyId)
-    if (!editableNode(doc, source, bodyId, node.id)) return
-    const box = document.createElement('div')
-    box.className = 'code-node-editor'
-    const kind = literalKind(node)
-    if (kind) {
-      const form = document.createElement('form')
-      const label = document.createElement('label'); label.textContent = { number: '수 리터럴', text: '문자열 리터럴', char: 'Char 리터럴' }[kind]
-      const field = document.createElement('input'); field.id = 'code-literal'; field.autocomplete = 'off'; field.spellcheck = false
-      field.value = kind === 'char' ? String(node.value).slice(1, -1) : String(node.value)
-      label.htmlFor = field.id
-      const apply = document.createElement('button'); apply.type = 'submit'; apply.className = 'tool-button'; apply.textContent = '적용'
-      form.append(label, field, apply)
-      form.onsubmit = event => {
-        event.preventDefault()
-        let text
-        try { text = literalText(kind, field.value) } catch (error) { toast(error.message); return }
-        applyEdit(bodyId, (d, s) => replaceNode(d, s, bodyId, node.id, text))
-      }
-      box.append(form)
-    }
-    const actions = document.createElement('div'); actions.className = 'code-node-actions'
-    if (node.type === 'function') {
-      const more = document.createElement('button'); more.type = 'button'; more.className = 'tool-button'; more.textContent = '인자 하나 더 (_)'
-      more.title = '이 식을 인자 하나에 더 적용해요: f x → f x _'
-      more.onclick = () => applyEdit(bodyId, (d, s) => {
-        const text = nodeText(d, s, bodyId, node.id).trim()
-        return replaceNode(d, s, bodyId, node.id, `${isApplication(text) ? text : `(${text})`} _`)
-      })
-      actions.append(more)
-    }
-    if (node.type !== 'parameter') {
-      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'tool-button'; remove.textContent = '지우기 (→ _)'
-      remove.title = '이 식을 구멍 _ 으로 바꿔요 (Delete)'
-      remove.onclick = () => applyEdit(bodyId, (d, s) => deleteNode(d, s, bodyId, node.id))
-      actions.append(remove)
-    }
-    box.append(actions)
-    inspector.append(box)
-  }
   /** The signature card's controls: edit the type, add a parameter. */
   function signatureControls(card, viewed) {
     const top = model.document.functions.some(fn => fn.id === viewed.id)

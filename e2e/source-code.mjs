@@ -86,8 +86,10 @@ try {
     await sleep(150)
     expect(oldWidth >= 300 && await js(`document.querySelector('.sidebar').getBoundingClientRect().width`) === oldWidth + 120, 'code-mode Workspace default width or pointer resize failed')
     await shot('source-result-8.png')
-    await js(`[...document.querySelectorAll('.code-inspector button')].find(b => b.textContent.includes('정의로 이동')).click()`)
-    expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add x y = x + y'`), 'definition span incorrect')
+    // The definition opens from the sidebar's function list.
+    await js(`[...document.querySelectorAll('.code-library-item')].find(b => b.querySelector('b').textContent === 'add').click()`)
+    await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === 'x')?.click()`)
+    await js(`document.querySelector('.code-surface').click()`)
     expect(await js(`document.querySelectorAll('.code-edge').length === 5`), 'parameter/ref/operator/output connections missing')
     expect(await js(`document.querySelector('#run').disabled`), 'function with parameters should not run directly')
     await js(`[...document.querySelectorAll('.code-node[data-kind="ref"]')].find(n => n.querySelector('.code-node-name').textContent === '↪ x').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
@@ -159,7 +161,7 @@ try {
     await click('#run');await source('result :: Int\nresult = 4 + 7');await sleep(300)
     expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-node[data-state="done"],.code-node[data-state="running"]')`),'Worker reply leaked after reconverting')
   })
-  await check('editing the graph rewrites the code: wire, drop from the library, delete, literal, undo', async () => {
+  await check('editing the graph rewrites the code: wire, drop from the library, delete, undo', async () => {
     await source('result :: Int\nresult = negate _ + 3\n')
     const center = selector => js(`(() => { const r = ${selector}.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()`)
     const node = name => `[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name')?.textContent === ${JSON.stringify(name)})`
@@ -180,18 +182,14 @@ try {
       slot.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })); slot.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) })()`)
     await sleep(300)
     await click('#run'); await waitResult('2')
-    // A literal edited in the inspector; a block deleted with the Delete key.
-    await js(`${node('3')}.click()`)
-    await js(`(() => { const f = document.querySelector('#code-literal'); f.value = '10'; f.form.requestSubmit() })()`)
-    await sleep(300)
-    expect((await code()).includes('negate 10'), 'literal edit did not rewrite the code')
+    // A block deleted with the Delete key.
     await js(`${node('negate')}.click()`)
     await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`)
     await sleep(300)
     expect(await code() === 'result :: Int\nresult = _ + length "hello"\n', `delete did not leave a hole: ${JSON.stringify(await code())}`)
     // An edit that doesn't compile is refused; undo walks back.
     await click('#undo'); await sleep(300)
-    expect((await code()).includes('negate 10'), 'undo did not restore the code')
+    expect((await code()).includes('negate 3'), 'undo did not restore the code')
     expect(await js(`!!${node('negate')}`), 'undo did not restore the graph')
     await shot('source-graph-edit.png')
   })

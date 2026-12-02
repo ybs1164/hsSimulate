@@ -45,7 +45,7 @@ function setupTopBar() {
     dialog.innerHTML = `<h2>코드와 그래프</h2><ul>
       <li>왼쪽의 Haskell 코드가 원본이에요. 고친 뒤 <b>그래프로 변환</b>하면 가운데 그래프가 바뀌어요.</li>
       <li>그래프를 고치면 코드가 다시 쓰여요: 블록 오른쪽 출력 포트를 다른 블록의 슬롯이나 Output으로 끌어 잇고, 사이드바의 값·함수를 슬롯에 끌어 놓아요. 빈 슬롯은 구멍 <code>_</code>이에요.</li>
-      <li>블록을 고르고 Delete를 누르면 그 식이 <code>_</code>로 바뀌어요. 리터럴은 오른쪽 속성 패널에서 값을 고쳐요.</li>
+      <li>블록을 고르고 Delete를 누르면 그 식이 <code>_</code>로 바뀌어요. 오른쪽 속성 패널에는 보고 있는 함수와 실행 결과가 나와요.</li>
       <li>호출 블록을 두 번 누르면 그 호출(실행 기록이 있으면) 또는 정의로 들어가요. 경로의 ← 코드로 돌아와요.</li>
       <li><code>main :: IO ()</code>는 실행하고, 인자 없는 값은 평가해요. <code>import Game</code>의 <code>play</code>로 게임을 실행해요.</li>
     </ul><p>${shortcutModifier} K: 사이드바 검색 · ${shortcutModifier} Enter: 실행 · ${shortcutModifier} Z: 실행 취소</p><p>코드는 이 브라우저에 자동으로 저장돼요. 실행기(Graph JS)는 이 컴퓨터에서 돌아가요.</p><form method="dialog"><button class="tool-button">닫기</button></form>`

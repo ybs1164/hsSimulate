@@ -209,10 +209,6 @@ try {
   for(const [name,raw,expected] of extras)await checkRow(report.extras,{name},async row=>{
     expect((await paste(raw)).state==='ready','conversion failed');row.value=(await evaluate(expected)).value
     if(name==='Bool list'){row.screenshot='bool-list.png';await shot(row.screenshot)}
-    if(name==='overlapping equations'){
-      const trace=await js(`document.querySelector('.code-equation-trace')?.textContent||''`)
-      expect(trace.includes('f · 방정식 1: 1개 호출')&&!trace.includes('방정식 2')&&!trace.includes('방정식 3'),'equation summary differs from actual trace')
-    }
   })
   await checkRow(report.extras,{name:'preview bound avoids later error'},async row=>{
     await paste('result :: [Int]\nresult = ['+Array(100).fill('1').join(',')+',div 1 0]');await select('result');await click('#run')
@@ -245,8 +241,6 @@ try {
     expect(await js(`document.querySelector('.code-result').textContent.includes('headL')&&document.querySelector('.code-result').textContent.includes('패턴')`),'pattern failure not identified')
     expect(await js(`!!document.querySelector('#code-source-preview mark')`),'pattern error source missing');await shot('pattern-mismatch.png')
     expect(await js(`document.querySelector('.code-result').textContent.includes('호출:')`),'pattern error has no call location')
-    await js(`[...document.querySelectorAll('.code-inspector button')].find(b=>b.textContent==='오류가 전달된 호출 위치').click()`)
-    expect(await js(`document.querySelector('#code-source-preview mark')?.textContent==='headL []'`),'error call-site navigation points to the wrong source')
     await paste('result :: Int\nresult = 42');await evaluate('42')
   })
   await checkRow(report.extras,{name:'rerun/edit/mode cancellation and restore clear transient state'},async row=>{

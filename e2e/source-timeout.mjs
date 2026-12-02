@@ -59,8 +59,8 @@ try {
   })()`)
   await click('#run');await sleep(150)
   expect(await js(`document.querySelector('.code-surface').dataset.calculating==='true'`),'not calculating')
-  await click('#code-support summary') // real UI interaction while the worker is alive
-  expect(await js(`document.querySelector('#code-support').open`),'UI unresponsive')
+  await click('#code-preview-details summary') // real UI interaction while the worker is alive
+  expect(await js(`document.querySelector('#code-preview-details').open`),'UI unresponsive')
   for(let i=0;i<110&&!(await js(`!!document.querySelector('.code-result')`));i++)await sleep(50)
   expect(await js(`document.querySelector('.code-result')?.textContent.includes('시간 제한(4초)')`),'not the 4-second timeout cause')
   await shot('timeout-4s.png')
