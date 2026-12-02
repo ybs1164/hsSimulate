@@ -264,6 +264,7 @@ export function sourceBuiltins(h) {
     untilF: [3, (p, f, x) => { let v = x; for (let i = 0; !truthy(p, v); i++) { if (i > 1e7) fail('until: 반복이 너무 많습니다.'); const cur = v; v = now(force(applyValue(f, [cur]))) } return force(v) }],
     errorF: [1, (msg) => fail(chars(msg))],
     undefinedF: [0, () => fail('Prelude.undefined')],
+    holeF: [0, () => fail('구멍 _: 아직 채우지 않은 자리입니다 (Found hole: _)')],
     curryF: [3, (f, x, y) => applyValue(f, [now(pair(x, y))])],
     uncurryF: [2, (f, p) => { const v = force(p); return applyValue(f, [v.args[0], v.args[1]]) }],
     onF: [4, (g, f, x, y) => applyValue(g, [delay(() => applyValue(f, [x])), delay(() => applyValue(f, [y]))])],

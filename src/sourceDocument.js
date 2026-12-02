@@ -87,7 +87,8 @@ export class SourceDocument {
       const old = this.document?.functions.find(fn => fn.id === this.selected)
       const module = next.files.find(file => file.moduleName === preferredModule) || next.files.find(file => file.id === this.fileId) || next.files[0]
       const functions = next.functions.filter(fn => fn.moduleName === module.moduleName)
-      const target = (this.files && functions.find(fn => fn.name === old?.name)) || this.defaultFunction(functions)
+      // The function on screen stays on screen when its code changes.
+      const target = functions.find(fn => fn.name === old?.name) || this.defaultFunction(functions)
       this.document = next; this.convertedRevision = this.revision
       this.moduleName = module.moduleName
       this.selected = target?.id || null

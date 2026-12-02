@@ -8,8 +8,12 @@ import { addArgumentOrigin, addTraceInspector } from './sourceDebuggerPanel.js'
 import { renderSourceBody } from './sourceGraphView.js'
 import { typeChainHtml } from './sourceTypeChain.js'
 import { createTextHistory } from './sourceUndo.js'
+import { createLibrary, DECLARATION_TEMPLATES } from './sourceLibrary.js'
+import { compileSource, compileSourceFiles } from './sourceGraph.js'
+import { EditError, addDefinition, addParameter, connect as connectNodes, deleteNode, fillSlot, isApplication, literalKind, literalText, nodeText, replaceNode, setSignature, slotRange, wrapNode, editableNode } from './sourceEdit.js'
 import { scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
+const unversioned = id => id?.replace(/^code:\d+:/, '')
 const NEW_SOURCE = 'main :: IO ()\nmain = putStrLn "Hello, Haskell!"\n'
 
 // The whole workspace: the Haskell source (left), its graph (middle) and the inspector (right).
@@ -170,7 +174,13 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       }
     }
     const target = model.document.locations[node.id]?.targetDefinition
-    if (target) openDefinition(target)
+    if (target) { openDefinition(target); return }
+    // A λ, a local function or a do block's rest: open the body the compiler lifted out.
+    const lifted = node.sourceFunctionId
+    if (lifted && model.document.functionBodies[lifted] && !model.document.nodes[lifted]?.sourceMatch) {
+      history.pause(false)
+      showPosition(lifted, null, model.document.locations[lifted])
+    }
   }
   function showPosition(owner, callId, range, keepSelection = false) {
     const preserve = keepSelection && selectedNode?.binding && owner === selectedNode.bodyId && callId === frameId
@@ -453,6 +463,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     input.disabled = fileMode && !model.fileId
     removeButton.disabled = input.disabled
     pane.querySelector('#code-convert').disabled = input.disabled
+    library.update(model.document, model.moduleName)
     renderSource(); renderGraph(); renderInspector(); renderPlayback()
   }
   function renderCrumb() {
@@ -507,6 +518,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     // All user source is inserted as text, never HTML.
     heading.textContent = selectedNode ? `노드 · ${selectedNode.node.label}` : viewFunction() ? functionName(viewFunction()) : '코드 분석'; inspector.append(heading)
     const text = value => { const p = document.createElement('p'); p.textContent = value; inspector.append(p); return p }
+    addNodeEditor()
     const binding = selectedNode?.binding
     if (binding) {
       const { declaration } = binding
@@ -599,6 +611,168 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     return describeTraceValue(reference, history.values, id => scopeName(model.document, id))
   }
 
+  // ---- Editing the code from the graph -------------------------------------
+  function toast(message) {
+    let el = document.querySelector('#toast')
+    if (!el) { el = document.createElement('div'); el.id = 'toast'; el.setAttribute('role', 'status'); document.body.append(el) }
+    el.textContent = message
+    el.classList.add('visible')
+    clearTimeout(toast.timer)
+    toast.timer = setTimeout(() => el.classList.remove('visible'), 3600)
+  }
+  const fileOf = bodyId => model.document?.locations[bodyId]?.fileId || model.fileId
+  const sourceOf = (doc, bodyId) => doc.files.find(file => file.id === doc.locations[bodyId]?.fileId)?.source ?? model.draft
+  /**
+   * Make an edit of the code: `make(document, source)` gives the new source
+   * of the file holding `bodyId`. It is kept (one undo step) only if it
+   * compiles; the graph stays on the same function.
+   */
+  function applyEdit(bodyId, make) {
+    if (model.stale || calculating) { toast(calculating ? '실행이 끝난 뒤 고치세요.' : '코드를 먼저 그래프로 변환하세요.'); return false }
+    const doc = model.document, fileId = fileOf(bodyId)
+    if (model.files && fileId !== model.fileId && model.viewFile(fileId)) syncFileView()
+    const source = model.draft
+    let next
+    try { next = make(doc, source) }
+    catch (error) { if (error instanceof EditError) { toast(error.message); return false } throw error }
+    if (next === source) return false
+    try { model.files ? compileSourceFiles(model.files.map(file => file.id === model.fileId ? { ...file, source: next } : file)) : compileSource(next) }
+    catch (error) { toast(`편집을 적용하지 않았습니다 — ${error.message}`); return false }
+    const owner = graphOwner
+    viewPositions.set(unversioned(viewFunction()?.id), [surface.scrollLeft, surface.scrollTop])
+    applySource(next)
+    const back = owner && `code:${model.document.version}:${unversioned(owner)}`
+    if (back && model.document.functionBodies[back]) { graphOwner = back; render() }
+    return true
+  }
+  /** A whole-file edit of the code on screen (`make(source)`), kept only if it compiles. */
+  function applyCodeEdit(make) {
+    if (calculating) { toast('실행이 끝난 뒤 고치세요.'); return false }
+    const source = model.draft
+    let next
+    try { next = make(source) }
+    catch (error) { if (error instanceof EditError) { toast(error.message); return false } throw error }
+    try { model.files ? compileSourceFiles(model.files.map(file => file.id === model.fileId ? { ...file, source: next } : file)) : compileSource(next) }
+    catch (error) { toast(`편집을 적용하지 않았습니다 — ${error.message}`); return false }
+    applySource(next)
+    return true
+  }
+  const library = createLibrary(document.createElement('div'), {
+    insert(text) {
+      if (input.disabled) return
+      const start = input.selectionStart, end = input.selectionEnd
+      const next = input.value.slice(0, start) + text + input.value.slice(end)
+      clear(); model.edit(next); input.value = next
+      textHistory.push(next)
+      syncHistory()
+      input.focus()
+      input.setSelectionRange(start + text.length, start + text.length)
+      render()
+    },
+    open(id) {
+      if (model.stale) { toast('코드를 먼저 그래프로 변환하세요.'); return }
+      clear(); model.selectFunction(id); render(); onShowGraph()
+    },
+    addFunction(name) {
+      if (!applyCodeEdit(source => addDefinition(source, name))) return false
+      const fn = model.document?.functions.find(f => f.name === name && (!model.files || f.moduleName === model.moduleName))
+      if (fn) { clear(); model.selectFunction(fn.id); render(); onShowGraph() }
+    },
+    addDeclaration(kind, name) {
+      if (!/^[A-Z][A-Za-z0-9_']*$/.test(name)) { toast('타입·클래스 이름은 대문자로 시작하는 Haskell 이름입니다.'); return false }
+      return applyCodeEdit(source => `${source}${source.endsWith('\n') || !source ? '' : '\n'}\n${DECLARATION_TEMPLATES[kind](name)}`)
+    },
+  })
+  pane.append(library.root)
+  function bodyEditing(doc, bodyId) {
+    const source = sourceOf(doc, bodyId)
+    return {
+      canFill: (nodeId, index) => Boolean(slotRange(doc, source, bodyId, nodeId, index)),
+      connect: (fromId, toId, index, copy) => applyEdit(bodyId, (d, s) => connectNodes(d, s, bodyId, fromId, toId, index, { copy })),
+      fill: (toId, index, item) => applyEdit(bodyId, (d, s) => fillSlot(d, s, bodyId, toId, index, item.text)),
+      wrap: (nodeId, item) => applyEdit(bodyId, (d, s) => wrapNode(d, s, bodyId, nodeId, item.text)),
+    }
+  }
+  window.addEventListener('keydown', event => {
+    if (!['Delete', 'Backspace'].includes(event.key) || !selectedNode || event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return
+    event.preventDefault()
+    const { bodyId, node } = selectedNode
+    applyEdit(bodyId, (d, s) => deleteNode(d, s, bodyId, node.id))
+  })
+  /** The inspector's controls for changing the selected node's code. */
+  function addNodeEditor() {
+    if (!selectedNode || model.stale) return
+    const { bodyId, node } = selectedNode, doc = model.document
+    const source = sourceOf(doc, bodyId)
+    if (!editableNode(doc, source, bodyId, node.id)) return
+    const box = document.createElement('div')
+    box.className = 'code-node-editor'
+    const kind = literalKind(node)
+    if (kind) {
+      const form = document.createElement('form')
+      const label = document.createElement('label'); label.textContent = { number: '수 리터럴', text: '문자열 리터럴', char: 'Char 리터럴' }[kind]
+      const field = document.createElement('input'); field.id = 'code-literal'; field.autocomplete = 'off'; field.spellcheck = false
+      field.value = kind === 'char' ? String(node.value).slice(1, -1) : String(node.value)
+      label.htmlFor = field.id
+      const apply = document.createElement('button'); apply.type = 'submit'; apply.className = 'tool-button'; apply.textContent = '적용'
+      form.append(label, field, apply)
+      form.onsubmit = event => {
+        event.preventDefault()
+        let text
+        try { text = literalText(kind, field.value) } catch (error) { toast(error.message); return }
+        applyEdit(bodyId, (d, s) => replaceNode(d, s, bodyId, node.id, text))
+      }
+      box.append(form)
+    }
+    const actions = document.createElement('div'); actions.className = 'code-node-actions'
+    if (node.type === 'function') {
+      const more = document.createElement('button'); more.type = 'button'; more.className = 'tool-button'; more.textContent = '인자 하나 더 (_)'
+      more.title = '이 식을 인자 하나에 더 적용해요: f x → f x _'
+      more.onclick = () => applyEdit(bodyId, (d, s) => {
+        const text = nodeText(d, s, bodyId, node.id).trim()
+        return replaceNode(d, s, bodyId, node.id, `${isApplication(text) ? text : `(${text})`} _`)
+      })
+      actions.append(more)
+    }
+    if (node.type !== 'parameter') {
+      const remove = document.createElement('button'); remove.type = 'button'; remove.className = 'tool-button'; remove.textContent = '지우기 (→ _)'
+      remove.title = '이 식을 구멍 _ 으로 바꿔요 (Delete)'
+      remove.onclick = () => applyEdit(bodyId, (d, s) => deleteNode(d, s, bodyId, node.id))
+      actions.append(remove)
+    }
+    box.append(actions)
+    inspector.append(box)
+  }
+  /** The signature card's controls: edit the type, add a parameter. */
+  function signatureControls(card, viewed) {
+    const top = model.document.functions.some(fn => fn.id === viewed.id)
+    if (!top || model.stale) return
+    const inline = (labelText, initial, onApply) => {
+      const form = document.createElement('form'); form.className = 'code-inline-edit'
+      const field = document.createElement('input'); field.value = initial; field.autocomplete = 'off'; field.spellcheck = false
+      field.setAttribute('aria-label', labelText)
+      form.append(field)
+      form.onsubmit = event => { event.preventDefault(); onApply(field.value) }
+      field.addEventListener('keydown', event => { if (event.key === 'Escape') { event.stopPropagation(); renderedOwner = null; renderGraph() } })
+      return { form, field }
+    }
+    const typeButton = document.createElement('button'); typeButton.type = 'button'; typeButton.className = 'tool-button code-signature-action'; typeButton.textContent = '타입'
+    typeButton.title = '타입 시그니처 고치기'
+    typeButton.onclick = () => {
+      const { form, field } = inline('타입 시그니처', viewed.signature || '', value => applyEdit(viewed.id, (d, s) => setSignature(d, s, viewed.id, value)))
+      card.replaceChildren(Object.assign(document.createElement('span'), { className: 'code-signature-name', textContent: functionName(viewed) }), ' :: ', form)
+      field.focus(); field.select()
+    }
+    const paramButton = document.createElement('button'); paramButton.type = 'button'; paramButton.className = 'tool-button code-signature-action'; paramButton.textContent = '+ 매개변수'
+    paramButton.onclick = () => {
+      const { form, field } = inline('새 매개변수 이름', '', value => applyEdit(viewed.id, (d, s) => addParameter(d, s, viewed.id, value.trim())))
+      field.placeholder = '이름 (예: n)'
+      paramButton.replaceWith(form)
+      field.focus()
+    }
+    graphHeading.append(typeButton, paramButton)
+  }
+
   function renderGraph() {
     const viewed = viewFunction(), doc = model.document
     graphHeading.replaceChildren()
@@ -618,16 +792,17 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         card.append(' ', colons, ' ', chain)
       }
       graphHeading.append(card)
+      signatureControls(card, viewed)
       if (model.stale) {
         const stale = document.createElement('span')
         stale.className = 'code-stale-chip'
         stale.textContent = '재변환 필요'
         graphHeading.append(stale)
       }
-    } else graphHeading.textContent = '코드를 변환하면 이곳에 읽기 전용 그래프가 표시됩니다.'
+    } else graphHeading.textContent = '코드를 변환하면 이곳에 그래프가 표시됩니다. 그래프를 고치면 코드가 다시 쓰여요.'
     surface.classList.toggle('code-stale', model.stale)
     if (viewed?.id === renderedOwner && doc === renderedDoc) return
-    if (renderedOwner && doc === renderedDoc) viewPositions.set(renderedOwner, [surface.scrollLeft, surface.scrollTop])
+    if (renderedOwner) viewPositions.set(unversioned(renderedOwner), [surface.scrollLeft, surface.scrollTop])
     renderedOwner = viewed?.id
     renderedDoc = doc
     bodyViews = []
@@ -642,13 +817,13 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         previewDetails.open = true
         highlight({ ...pattern.span, kind: 'pattern', owner: bodyId })
         renderSource(); renderInspector(); renderPlayback()
-      }, openNode)
+      }, openNode, model.stale ? null : bodyEditing(doc, id))
       bodyViews.push(view)
       graphSheet.append(view.body)
     }
-    surface.scrollTo(...(viewPositions.get(viewed.id) || [0, 0]))
+    surface.scrollTo(...(viewPositions.get(unversioned(viewed.id)) || [0, 0]))
     const count = bodyViews.reduce((sum, view) => ({ nodes: sum.nodes + view.stats.nodes, edges: sum.edges + view.stats.edges }), { nodes: 0, edges: 0 })
-    stats.innerHTML = `<span>읽기 전용</span><span>블록 <b>${count.nodes}</b>개</span><span>연결 <b>${count.edges}</b>개</span>`
+    stats.innerHTML = `<span>블록 <b>${count.nodes}</b>개</span><span>연결 <b>${count.edges}</b>개</span>`
   }
 
   function renderPlayback() {

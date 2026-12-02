@@ -615,7 +615,8 @@ export function checkProgram(inputFiles) {
           })
           return C.match([target], rows, 'record update', e.span)
         }
-        case 'wild': fail('식에는 _ (타입 구멍)를 쓸 수 없습니다.', e.span, 'support'); break
+        // A hole: the graph's empty slot. It has any type and is an error if evaluated.
+        case 'wild': return C.ref({ kind: 'builtin', id: 'holeF', name: '_', hole: true }, e.span)
         case 'as': case 'lazy': case 'bang': fail('@, ~, ! 는 패턴에서만 쓸 수 있습니다.', e.span); break
       }
       fail('해석할 수 없는 식입니다.', e.span)
@@ -1055,6 +1056,7 @@ export function globalRefs(e, out = new Set()) {
 function inferProgram(program, failIn) {
   let subst = new Map()
   let skolemSerial = 0
+  const holeTypes = [] // the types of `_` holes: their ambiguous variables may default to ()
   const apply = (t) => applySubst(subst, t)
   let file = null
   const fail = (message, span, stage = 'types') => failIn(file, stage, message, span)
@@ -1122,7 +1124,11 @@ function inferProgram(program, failIn) {
         if (!v.type) v.type = freshVar()
         return v.type
       }
-      case 'ref': return instantiateAt(refScheme(e.ref), wanted, e.span)
+      case 'ref': {
+        const t = instantiateAt(refScheme(e.ref), wanted, e.span)
+        if (e.ref.hole) holeTypes.push(t)
+        return t
+      }
       case 'app': {
         const tf = infer(e.fn, wanted)
         const ta = infer(e.arg, wanted)
@@ -1302,6 +1308,12 @@ function inferProgram(program, failIn) {
     const seen = new Set()
     return out.filter((w) => { const k = `${w.p.cls}:${JSON.stringify(w.p.type)}`; if (seen.has(k)) return false; seen.add(k); return true })
   }
+  function holeDefault(preds, id) {
+    if (!holeTypes.some((h) => ftv(apply(h)).has(id))) return null
+    const on = preds.filter((x) => x.p.type.kind === 'var' && x.p.type.id === id)
+    // () for a value's class (Show, Eq…), [] for a container's (Foldable…), IO for a monad's.
+    return ['()', 'List', 'IO'].find((name) => on.every((x) => entails([], pred(x.p.cls, tcon(name))))) || null
+  }
   /** Default the ambiguous variables of `preds` (Haskell Report §4.3.4), or report them. */
   function defaultAmbiguous(preds, keep = new Set()) {
     let changed = true
@@ -1311,7 +1323,8 @@ function inferProgram(program, failIn) {
       for (const w of resolved) {
         const t = w.p.type
         if (t.kind !== 'var' || keep.has(t.id)) continue
-        const choice = pickDefault(resolved.map((x) => x.p), t.id)
+        // A variable only a hole decides defaults to () (as GHCi's extended rules) when it can.
+        const choice = pickDefault(resolved.map((x) => x.p), t.id) || holeDefault(resolved, t.id)
         if (!choice) {
           const n = namer()
           const on = resolved.filter((x) => x.p.type.kind === 'var' && x.p.type.id === t.id).map((x) => `${classLabel(x.p.cls)} ${showHsType(x.p.type, n)}`)

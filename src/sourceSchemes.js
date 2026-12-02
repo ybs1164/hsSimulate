@@ -74,7 +74,7 @@ export const SOURCE_SCHEMES = {
   partitionEithersE: scheme(['a', 'b'], [], tfun(tlist(Either(a, b)), ttuple(listA, tlist(b)))),
   flipF: scheme(['a', 'b', 'c'], [], fns(fns(a, b, c), b, a, c)), applyStrict: scheme(['a', 'b'], [], fns(tfun(a, b), a, b)),
   seqF: scheme(['a', 'b'], [], fns(a, b, b)), untilF: scheme(['a'], [], fns(tfun(a, Bool), tfun(a, a), a, a)),
-  errorF: scheme(['a'], [], tfun(String, a)), undefinedF: scheme(['a'], [], a),
+  errorF: scheme(['a'], [], tfun(String, a)), undefinedF: scheme(['a'], [], a), holeF: scheme(['a'], [], a),
   curryF: scheme(['a', 'b', 'c'], [], fns(tfun(ttuple(a, b), c), a, b, c)), uncurryF: scheme(['a', 'b', 'c'], [], fns(fns(a, b, c), ttuple(a, b), c)),
   onF: scheme(['a', 'b', 'c'], [], fns(fns(b, b, c), tfun(a, b), a, a, c)), revApply: scheme(['a', 'b'], [], fns(a, tfun(a, b), b)), fixF: scheme(['a'], [], tfun(tfun(a, a), a)),
   comparingO: scheme(['a', 'b'], [pred('Ord', b)], fns(tfun(a, b), a, a, Ordering)),

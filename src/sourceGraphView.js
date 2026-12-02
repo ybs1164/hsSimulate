@@ -62,7 +62,12 @@ function edgePath(x1, y1, x2, y2, slotIndex) {
   return `M${x1},${y1} C${x1 + 60},${y1} ${x2},${Math.max(below, y1)} ${x2},${y2}`
 }
 
-export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNode = () => {}) {
+/**
+ * `editing` (optional) makes the graph a way to edit the code:
+ * `{ canFill(nodeId, index), connect(fromId, toId, index, copy), fill(toId, index, item), wrap(nodeId, item) }`
+ * — `toId` is a node id or 'output'; `item` is what was dragged from the sidebar.
+ */
+export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNode = () => {}, editing = null) {
   const graph = doc.functionBodies[bodyId]
   const owner = scopeName(doc, bodyId)
   const equation = doc.nodes[bodyId].equationIndex
@@ -95,7 +100,9 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     body.append(patterns)
   }
 
-  const items = Object.values(graph)
+  // Holes `_` are empty slots, not blocks.
+  const items = Object.values(graph).filter(node => !node.hole)
+  const isHole = id => Boolean(id && graph[id]?.hole)
   const shapes = new Map(items.map(node => {
     const typeText = node.resultType || node.typeLabel || node.annotation || '?'
     return [node.id, { ...geometry(node, nodeKind(node, typeText)), typeText, x: node.x, y: node.y + OFFSET_Y }]
@@ -122,7 +129,7 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     const target = shapes.get(to.id)
     const sources = to.mounted || (to.target ? [to.target] : to.source ? [to.source] : [])
     sources.forEach((id, index) => {
-      if (!id) return
+      if (!id || isHole(id)) return
       const from = graph[id], start = shapes.get(id)
       const x1 = start.x + start.width, y1 = start.y + PILL_H / 2
       const slot = to.mounted ? target.slotX(index) : null
@@ -172,13 +179,19 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
         const slot = document.createElement('span')
         slot.className = 'code-node-slot'
         slot.dataset.slot = index
-        if (!source) slot.dataset.open = 'true'
+        if (!source || isHole(source)) slot.dataset.open = 'true'
+        if (editing?.canFill(node.id, index)) slot.dataset.editable = 'true'
         slot.style.left = `${shape.slotX(index) - 8}px` // inside the 2px border: its centre is on the wire's end
         group.append(slot)
       })
     }
     const port = document.createElement('span')
     port.className = shape.kind === 'output' ? 'code-node-inport' : 'code-node-port'
+    if (shape.kind === 'output') {
+      if (isHole(node.source)) port.dataset.open = 'true'
+      if (editing?.canFill('output', 0)) port.dataset.editable = 'true'
+    }
+    group.dataset.nodeId = node.id
     group.append(port)
     const strip = document.createElement('div')
     strip.className = 'code-node-strip'
@@ -200,6 +213,7 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     canvas.append(group, strip)
   }
   body.append(canvas)
+  if (editing) enableEditing(canvas, svg, shapes, graph, editing)
   return {
     body,
     stats: { nodes: items.length, edges: edges.length },
@@ -240,4 +254,77 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
       }
     },
   }
+}
+
+// ---- Editing: wires from a port, drops from the sidebar ----------------------
+// The target under the pointer: an editable slot or Output port, else a node.
+function dropTarget(element) {
+  const slot = element?.closest('.code-node-slot[data-editable], .code-node-inport[data-editable]')
+  if (slot) {
+    const group = slot.closest('.code-node')
+    return { element: slot, nodeId: group.dataset.kind === 'output' ? 'output' : group.dataset.nodeId, index: Number(slot.dataset.slot || 0), slot: true }
+  }
+  const group = element?.closest('.code-node')
+  return group && group.dataset.kind !== 'output' ? { element: group, nodeId: group.dataset.nodeId, slot: false } : null
+}
+function markTarget(canvas, target) {
+  canvas.querySelectorAll('.code-drop-target').forEach(el => el.classList.remove('code-drop-target'))
+  target?.element.classList.add('code-drop-target')
+}
+const ITEM_TYPE = 'application/x-hs-item'
+
+function enableEditing(canvas, svg, shapes, graph, editing) {
+  // A wire from a node's output port: drop it on a slot to connect (Alt/Ctrl copies).
+  canvas.addEventListener('pointerdown', event => {
+    const port = event.target.closest('.code-node-port')
+    if (!port || event.button !== 0) return
+    event.preventDefault()
+    event.stopPropagation()
+    const fromId = port.closest('.code-node').dataset.nodeId
+    const start = shapes.get(fromId)
+    const x1 = start.x + start.width, y1 = start.y + PILL_H / 2
+    const wire = svgElement('path', { class: 'code-edge code-edge-draft', d: '' })
+    svg.append(wire)
+    canvas.classList.add('code-wiring')
+    const local = e => {
+      const rect = canvas.getBoundingClientRect(), scale = rect.width / canvas.offsetWidth || 1
+      return [(e.clientX - rect.left) / scale, (e.clientY - rect.top) / scale]
+    }
+    let target = null
+    const move = e => {
+      const [x, y] = local(e)
+      wire.setAttribute('d', edgePath(x1, y1, x, y, null))
+      const found = dropTarget(document.elementFromPoint(e.clientX, e.clientY))
+      target = found?.slot && canvas.contains(found.element) && found.nodeId !== fromId ? found : null
+      markTarget(canvas, target)
+    }
+    const up = e => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      wire.remove()
+      canvas.classList.remove('code-wiring')
+      markTarget(canvas, null)
+      if (target) editing.connect(fromId, target.nodeId, target.index, e.altKey || e.ctrlKey || e.metaKey)
+    }
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
+  })
+  // A value or function dragged from the sidebar: onto a slot fills it, onto a block wraps it.
+  canvas.addEventListener('dragover', event => {
+    if (!event.dataTransfer.types.includes(ITEM_TYPE)) return
+    const target = dropTarget(event.target)
+    markTarget(canvas, target)
+    if (target) { event.preventDefault(); event.dataTransfer.dropEffect = 'copy' }
+  })
+  canvas.addEventListener('dragleave', event => { if (!canvas.contains(event.relatedTarget)) markTarget(canvas, null) })
+  canvas.addEventListener('drop', event => {
+    const target = dropTarget(event.target)
+    markTarget(canvas, null)
+    if (!target) return
+    event.preventDefault()
+    const item = JSON.parse(event.dataTransfer.getData(ITEM_TYPE))
+    if (target.slot) editing.fill(target.nodeId, target.index, item)
+    else editing.wrap(target.nodeId, item)
+  })
+  void graph
 }

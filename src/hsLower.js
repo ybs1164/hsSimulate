@@ -115,7 +115,7 @@ export function lowerProgram(program, version, builtinArity) {
           const target = definitionId(ref.key)
           return call(target, ref.name, [], e, { loc: { targetDefinition: target, calleeSpan: at(g, e.span) } })
         }
-        if (ref.kind === 'builtin') return call(builtinNode(ref.id), ref.name, [], e)
+        if (ref.kind === 'builtin') return call(builtinNode(ref.id), ref.name, [], e, ref.hole ? { node: { hole: true, scheme: general(e.type) } } : {})
         if (ref.kind === 'con') return call(ref.con.defId || builtinNode(ref.con.builtin), ref.con.name, [], e)
         return call(ref.method.id, ref.name, [], e)
       }
@@ -276,6 +276,7 @@ export function lowerProgram(program, version, builtinArity) {
       const rowsAt = new Map(), depth = new Map()
       const order = Object.values(graph)
       for (const n of order) {
+        if (n.hole) { depth.set(n.id, -1); n.x = n.y = 0; continue } // a hole is an empty slot, not a block
         const inputs = (n.mounted || (n.target ? [n.target] : n.source ? [n.source] : [])).filter(Boolean)
         const d = inputs.length ? 1 + Math.max(...inputs.map((x) => depth.get(x) || 0)) : 0
         const r = rowsAt.get(d) || 0
