@@ -73,8 +73,6 @@ try {
   await source('result :: Int\nresult = 6 * 7');await click('#run')
   for(let i=0;i<60&&!(await js(`!!document.querySelector('.code-result')`));i++)await sleep(50)
   expect(await js(`document.querySelector('.code-result')?.dataset.result==='42'`),'normal calculation did not recover')
-  await click('#code-stop-playback')
-  expect(await js(`document.querySelector('.code-result')?.dataset.result==='42'&&document.querySelector('#code-stop-playback').getAttribute('aria-pressed')==='false'`),'replay stop changed actual result')
   await sleep(1000) // beyond the dead worker's scheduled result
   await js(`window.lastControlledWorker.dispatchEvent(new MessageEvent('message',{data:{value:999,events:[],allEvents:[]}}))`)
   expect(await js(`document.querySelector('.code-result')?.dataset.result==='42'`),'stale completion overwrote the new result')
@@ -84,7 +82,7 @@ try {
   // from real worker messages (zero before dispatch).
   writeFileSync(join(artifacts,'timeout-browser.json'),JSON.stringify({...audit,method:'CONTROLLED_REAL_WORKER_REAL_TIMER_NOT_EVALUATOR_LOAD',timeoutMs:4000,syntheticStaleProbe:true},null,2))
   expect(errors.length===0,errors.join('\n'))
-  console.log('PASS real 4s runner timeout, actual Worker termination, responsive UI, stale-message rejection, result 42 recovery and separate replay stop',JSON.stringify(timing))
+  console.log('PASS real 4s runner timeout, actual Worker termination, responsive UI, stale-message rejection and result 42 recovery',JSON.stringify(timing))
 } catch (error) { console.error(error); process.exitCode = 1 }
 finally {
   try { ws?.close() } catch {}

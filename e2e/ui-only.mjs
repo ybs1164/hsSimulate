@@ -532,13 +532,11 @@ if (!ws) { console.error('Chrome did not start'); cleanup(2) } else {
     return 'three adjacent panels; pointer resize, release and reload; progress preserved'
   })
 
-  await check('UI controls: explicit run target, inspector toggle, platform shortcuts, help and project menu', async () => {
+  await check('UI controls: explicit run target, always-visible inspector, platform shortcuts, help and project menu', async () => {
     expect(await js(`document.querySelector('#run').textContent.includes('실행 main')`), 'entry name missing')
     expect(await js(`document.querySelector('.search kbd').textContent.includes(/Mac/.test(navigator.platform) ? '⌘' : 'Ctrl')`), 'wrong shortcut modifier')
-    await js(`document.querySelector('.close-inspector').click()`)
-    expect(await js(`getComputedStyle(document.querySelector('.inspector')).display === 'none'`), 'inspector did not close')
-    await js(`document.querySelector('#toggle-inspector').click()`)
-    expect(await js(`getComputedStyle(document.querySelector('.inspector')).display !== 'none'`), 'inspector did not reopen')
+    // The inspector is a column of its own: no control hides it.
+    expect(await js(`!document.querySelector('#toggle-inspector, .close-inspector') && getComputedStyle(document.querySelector('.inspector')).display !== 'none'`), 'inspector hidden or still toggleable')
     await js(`document.querySelector('#help').click()`)
     expect(await js(`!!document.querySelector('dialog[open]')`), 'help did not open')
     await js(`document.querySelector('.help-dialog').close()`)
@@ -1265,15 +1263,14 @@ if (!ws) { console.error('Chrome did not start'); cleanup(2) } else {
     await close()
     return 'JSON import, separate game slots, rerun, reload, Reset and compatible legacy migration'
   })
-  await check('narrow layouts keep project and run controls accessible; inspector remains reopenable', async () => {
+  await check('narrow layouts keep project and run controls accessible; inspector always reachable', async () => {
     for (const width of [900, 700, 560]) {
       await send('Emulation.setDeviceMetricsOverride', { width, height: 900, deviceScaleFactor: 1, mobile: false })
       await sleep(200)
-      await js(`document.querySelector('.close-inspector').click()`)
       await js(`document.querySelector('#run').scrollIntoView({ block: 'nearest', inline: 'nearest' })`)
       expect(await js(`document.querySelector('#run').getBoundingClientRect().right <= innerWidth`), 'run button overflows')
-      await js(`document.querySelector('#toggle-inspector').click()`)
-      expect(await js(`getComputedStyle(document.querySelector('.inspector')).display !== 'none'`), 'inspector cannot reopen')
+      if (width <= 680) { await js(`document.querySelector('.mobile-tabs [data-view="inspector"]').click()`); await sleep(100) }
+      expect(await js(`getComputedStyle(document.querySelector('.inspector')).display !== 'none'`), 'inspector cannot be reached')
       if (width <= 680) {
         // A phone width shows one column at a time, picked from the bottom tabs.
         for (const [view, panel] of [['sidebar', '.sidebar'], ['canvas', '.canvas-panel'], ['inspector', '.inspector']]) {

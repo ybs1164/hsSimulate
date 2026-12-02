@@ -31,7 +31,34 @@ async function js(expression) {
 }
 const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`)
 const source = async text => { await js(`(() => { const el = document.querySelector('#code-input'); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })) })()`); await click('#code-convert'); await sleep(100) }
-const select = name => js(`[...document.querySelectorAll('#code-functions button')].find(b => b.textContent.startsWith(${JSON.stringify(name + ' ::')})).click()`)
+// A function is opened as a user would: back to the entry, then double-clicking a
+// call to the next function on a shortest path to it (the sidebar lists none).
+async function select(name) {
+  const path = await js(`import('/src/sourceGraph.js').then(m => {
+    const doc = m.compileSource(document.querySelector('#code-input').value, 1)
+    const fns = doc.functions
+    const entry = fns.find(f => f.name === 'main' && !f.arity && f.signature.startsWith('IO ')) || fns.find(f => f.name === 'result' && !f.arity) || fns.find(f => !f.arity) || fns[0]
+    const byKey = id => id.replace(/^code:\\d+:/, '')
+    const seen = new Map([[byKey(entry.id), []]]), queue = [entry]
+    while (queue.length) {
+      const fn = queue.shift(), route = seen.get(byKey(fn.id))
+      if (fn.name === ${JSON.stringify(name)}) return route
+      for (const body of [fn.id, ...fn.equations.map(eq => eq.id)]) for (const node of Object.values(doc.functionBodies[body])) {
+        const target = doc.locations[node.id]?.targetDefinition, next = target && fns.find(f => f.id === target)
+        if (next && !seen.has(byKey(next.id))) { seen.set(byKey(next.id), [...route, node.label]); queue.push(next) }
+      }
+    }
+    return null
+  })`)
+  if (!path) throw new Error(`${name} is not reachable from the entry's graph`)
+  // A fresh view (no recorded run), so a double click opens the definition.
+  await click('#manual-tab'); await click('#code-tab')
+  await js(`document.querySelector('.code-crumb-back:not([hidden])')?.click()`)
+  for (const label of path) {
+    const opened = await js(`(() => { const n = [...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === ${JSON.stringify(label)}); n?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return !!n })()`)
+    if (!opened) throw new Error(`no ${label} call on the way to ${name}`)
+  }
+}
 const snapshot = () => js(`localStorage.getItem('hs-simulate:project')`)
 const savedCode = () => js(`localStorage.getItem('hs-simulate:code-document:v1')`)
 async function waitResult(expected) {
@@ -79,7 +106,7 @@ try {
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
   const allStorage=()=>js(`Object.fromEntries(Object.keys(localStorage).sort().filter(k=>k!=='hs-simulate:code-document:v1').map(k=>[k,localStorage.getItem(k)]))`)
   const compile=async(raw,version)=>js(`import('/src/sourceGraph.js').then(m=>m.compileSource(${JSON.stringify(raw)},${version}))`)
-  const shape=()=>js(`({nodes:[...document.querySelectorAll('.code-node')].map(n=>n.dataset.codeNode),edges:[...document.querySelectorAll('.code-edge')].map(p=>p.getAttribute('d'))})`)
+  const shape=()=>js(`({nodes:[...document.querySelectorAll('.code-node')].map(n=>n.dataset.codeNode),edges:[...document.querySelectorAll('.code-edge > title')].map(t=>t.textContent)})`)
   async function pointer(selector){
     const r=await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
     await send('Input.dispatchMouseEvent',{type:'mousePressed',...r,button:'left',buttons:1,clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',...r,button:'left',buttons:0,clickCount:1})
@@ -92,8 +119,7 @@ try {
   }
   async function evaluate(expected,name='result',settle=true){
     await select(name);await click('#run');await waitResult(expected)
-    if(settle)for(let i=0;i<180&&!(await js(`document.querySelector('#code-stop-playback').disabled`));i++)await sleep(50)
-    else await click('#code-stop-playback')
+    for(let i=0;i<180&&(await js(`document.querySelector('.code-surface').dataset.calculating==='true'`));i++)await sleep(50)
     expect(same(await allStorage(),manualBaseline),'manual/progress storage changed')
     return {value:await js(`document.querySelector('.code-result').dataset.result`),text:await js(`document.querySelector('.code-result').textContent`)}
   }
@@ -133,11 +159,11 @@ try {
           if(n.type==='ref'||n.type==='parameter'&&!fn.equations.length||n.type==='parameter'&&index)expect(fragment===n.label,'binder/ref source mismatch')
           if(n.type==='number')expect(fragment===n.value,'literal source mismatch')
           if(loc.calleeSpan)expect(raw.slice(loc.calleeSpan.start,loc.calleeSpan.end)===n.label,'call-name span mismatch')
-          await pointer(`.code-node[data-code-node=${JSON.stringify(id)}] rect`)
-          expect(await js(`(()=>{const n=document.querySelector(${JSON.stringify(`.code-node[data-code-node=${JSON.stringify(id)}] rect`)}).getBoundingClientRect(),s=document.querySelector('.code-surface').getBoundingClientRect();return n.bottom>s.top&&n.top<s.bottom})()`),'node selection lost its graph scroll position')
+          await pointer(`.code-node[data-code-node=${JSON.stringify(id)}]`)
+          expect(await js(`(()=>{const n=document.querySelector(${JSON.stringify(`.code-node[data-code-node=${JSON.stringify(id)}]`)}).getBoundingClientRect(),s=document.querySelector('.code-surface').getBoundingClientRect();return n.bottom>s.top&&n.top<s.bottom})()`),'node selection lost its graph scroll position')
           const mark=await js(`(()=>{const m=document.querySelector('#code-source-preview mark');return {text:m?.textContent,start:Number(m?.dataset.start),end:Number(m?.dataset.end),version:Number(m?.dataset.version)}})()`)
           expect(mark.text===fragment&&mark.start===loc.start&&mark.end===loc.end&&mark.version===version,'node/source UI highlight differs '+id)
-          ;(n.mounted||(n.target?[n.target]:n.source?[n.source]:[])).forEach((id,i)=>{if(id){const from=g[id];allEdges.push(`M${from.x+150},${from.y+26} C${from.x+180},${from.y+26} ${n.x-25},${n.y+20+i*12} ${n.x},${n.y+20+i*12}`)}})
+          ;(n.mounted||(n.target?[n.target]:n.source?[n.source]:[])).forEach(id=>{if(id)allEdges.push(`${g[id].label} → ${n.label}`)})
         }
         rows.push({function:fn.name,equation:index,tree:actualTree,nodes:Object.keys(g).length})
       }
@@ -161,12 +187,13 @@ try {
       if(c.id.startsWith('07')||c.id.startsWith('08')||c.id.startsWith('09')){await select(c.id.startsWith('07')?'positive':c.id.startsWith('08')?'pipeline':'dedup');row.graphScreenshot=c.id+'-graph.png';await shot(row.graphScreenshot)}
     })
     for(let i=1;i<c.checks.length;i++)await checkRow(report.variants,{id:c.id,expression:c.checks[i].expression,expected:c.checks[i].expected},async row=>{
-      const source=raw+'\nprobeValue :: Int\nprobeValue = '+row.expression+'\n'
-      expect(source.startsWith(raw),'original source altered')
+      // The probe is the entry (result), so the run button evaluates it; the original result is kept as original.
+      const source=raw.replace(/^result(?=\s*(::|=))/gm,'original')+'\nresult :: Int\nresult = '+row.expression+'\n'
+      expect(source.includes('original =')&&source.endsWith('result = '+row.expression+'\n'),'original source altered')
       expect((await paste(source)).state==='ready','variant conversion failed')
-      row.value=(await evaluate(row.expected,'probeValue')).value
-      const v=JSON.parse(await savedCode()).version,d=await compile(source,v),fn=d.functions.find(f=>f.name==='probeValue'),body=d.functionBodies[fn.id],root=body[body.output.source]
-      await pointer(`.code-node[data-code-node=${JSON.stringify(root.id)}] rect`)
+      row.value=(await evaluate(row.expected)).value
+      const v=JSON.parse(await savedCode()).version,d=await compile(source,v),fn=d.functions.find(f=>f.name==='result'),body=d.functionBodies[fn.id],root=body[body.output.source]
+      await pointer(`.code-node[data-code-node=${JSON.stringify(root.id)}]`)
       expect(await js(`document.querySelector('#code-source-preview mark')?.textContent`)===row.expression,'variant original range differs')
     })
   }
@@ -192,7 +219,7 @@ try {
     for(let i=0;i<120&&!(await js(`!!document.querySelector('.code-result')`));i++)await sleep(50)
     expect(await js(`document.querySelector('.code-result')?.dataset.truncated==='true'&&document.querySelector('.code-result').textContent.includes('표시 일부 생략')`),'bounded preview or omission notice missing')
     expect(await js(`!document.querySelector('.code-result').textContent.includes('zero')`),'omitted element evaluated')
-    await click('#code-stop-playback');await shot('bounded-list-preview.png')
+    await shot('bounded-list-preview.png')
   })
   await checkRow(report.extras,{name:'total preview budget avoids recursive tail'},async()=>{
     const xs='['+Array(100).fill('1').join(',')+']'
@@ -200,7 +227,6 @@ try {
     await select('result');await click('#run')
     for(let i=0;i<120&&!(await js(`!!document.querySelector('.code-result')`));i++)await sleep(50)
     expect(await js(`document.querySelector('.code-result')?.dataset.result!=='error'&&document.querySelector('.code-result')?.dataset.truncated==='true'`),'display demanded the unnecessary recursive tail')
-    await click('#code-stop-playback')
   })
   await checkRow(report.extras,{name:'type failures and out-of-scope 10 preserve documents/storage and recover'},async row=>{
     await paste('result :: Int\nresult = 6 * 7');await evaluate('42')

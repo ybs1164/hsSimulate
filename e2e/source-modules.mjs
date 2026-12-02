@@ -69,7 +69,7 @@ async function run(expected, key) {
   await wait(`document.querySelector('.code-result')?.dataset.result === ${JSON.stringify(expected)} || document.querySelector('.code-result')?.dataset.result === 'error'`, 'No evaluation result')
   expect(await js(`document.querySelector('.code-result').dataset.result`) === expected, await field('.code-result'))
   if (key) values[key] = expected
-  await wait(`document.querySelector('#code-stop-playback').disabled`, 'Trace playback did not finish')
+  await wait(`document.querySelector('.code-surface').dataset.calculating !== 'true'`, 'Evaluation did not finish')
 }
 const shot = async name => writeFileSync(join(artifacts, name), Buffer.from((await send('Page.captureScreenshot', { format:'png' })).data, 'base64'))
 const call = async name => {
@@ -139,26 +139,15 @@ try {
   await click('#code-trace-site')
   expect(await fileName() === 'Example.hs' && await mark() === 'M.add (M.twice 20) 2', 'call source is not in Example.hs')
   await shot('call-example.png')
-  await click('#code-history-first')
-  expect(await fileName() === 'Example.hs', 'rewind did not restore entry file')
-  for (let i = 0; i < 55 && await fileName() !== 'MathOps.hs'; i++) await click('#code-history-next')
-  expect(await fileName() === 'MathOps.hs' && Boolean(await mark()), 'step did not follow module')
-  expect(await getValue('#code-module') === 'Example', 'stepping changed the target module')
-  await shot('history-cross-file.png')
   const workerRuns = await js('window.workerRuns')
-  const position = await field('#code-history-position')
   await setSelect('#code-file-view','file:Example.hs')
-  expect(await getValue('#code-module') === 'Example' && await field('#code-history-position') === position &&
-    await js(`!document.querySelector('.code-result')`) &&
+  expect(await getValue('#code-module') === 'Example' && await js(`document.querySelector('.code-result')?.dataset.result === '42'`) &&
     await js('window.workerRuns') === workerRuns, 'view switched or restarted the evaluation')
-  await click('#code-stop-playback')
-  await wait(`document.querySelector('.code-result')?.dataset.result === '42'`, 'result not restored by advancing playback')
-  expect(await js('window.workerRuns') === workerRuns, 'replay launched another evaluation')
   await setSelect('#code-file-view','file:Example.hs')
   const original = await getValue('#code-input')
   for (const [input, expected, key] of [['0','2','zero'],['(-3)','-4','negative']]) {
     await edit(original.replace('twice 20','twice ' + input))
-    expect(await js(`document.querySelector('#run').disabled && !document.querySelector('.code-result') && document.querySelector('.code-history').hidden`), 'edit kept obsolete evaluation')
+    expect(await js(`document.querySelector('#run').disabled && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'edit kept obsolete evaluation')
     await convert(); await run(expected,key)
   }
   console.log('PASS default/zero/negative, file selection, call values, both source files and trace navigation')
@@ -217,7 +206,7 @@ try {
     input.dispatchEvent(new Event('input'))
   })()`)
   await sleep(400)
-  expect(await js(`document.querySelector('#run').disabled && !document.querySelector('.code-result') && document.querySelector('.code-history').hidden`), 'canceled module result leaked after edit')
+  expect(await js(`document.querySelector('#run').disabled && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'canceled module result leaked after edit')
   await convert(); await run('2')
   console.log('PASS runtime error and caller highlight use separate files, edit cancels the pending worker and recovery works')
 
@@ -250,21 +239,20 @@ try {
   writeFileSync(longPath, `module ${longModule} where\n${longFunction} :: Int -> Int\n${longFunction} n = n + 2\nresult :: Int\nresult = ${longFunction} 40`)
   await pick([longPath]); await readStatus('1개')
   await convert(); await setSelect('#code-module',longModule)
-  expect((await field('#code-input-label')).includes(longFile) && (await field('#code-target-name')).includes(longModule), 'long file or target name is unavailable')
+  expect((await field('#code-input-label')).includes(longFile) && (await field('.code-crumb-name')).includes(longModule), 'long file or target name is unavailable')
   expect(await js(`(() => {
     const box=document.querySelector('#code-input').getBoundingClientRect(), open=document.querySelector('#code-open-files').getBoundingClientRect()
     return box.width>=370 && box.right<=innerWidth && open.right<=innerWidth &&
       getComputedStyle(document.querySelector('.workspace-resizer')).display==='none'
   })()`), 'narrow editor or picker overflow')
   await shot('narrow-source.png')
-  await click('#code-functions li:last-child button')
-  expect(await js(`document.querySelector('.workspace').dataset.view==='canvas' && !document.querySelector('#run').disabled`), 'narrow target selection did not reach evaluation')
+  await click('.mobile-tabs [data-view="canvas"]')
+  expect(await js(`document.querySelector('.workspace').dataset.view==='canvas' && !document.querySelector('#run').disabled`), 'narrow entry value cannot be evaluated')
   await run('42')
   expect(await js(`(() => {
-    const controls=document.querySelector('.code-history').getBoundingClientRect(), graph=document.querySelector('.code-surface').getBoundingClientRect()
     const run=document.querySelector('#run').getBoundingClientRect(), stop=document.querySelector('#code-stop').getBoundingClientRect()
     const sheet=document.querySelector('.code-surface')
-    return run.right<=innerWidth && stop.right<=innerWidth && controls.bottom<=graph.top+1 &&
+    return run.right<=innerWidth && stop.right<=innerWidth &&
       sheet.scrollWidth>sheet.clientWidth && document.documentElement.scrollWidth<=innerWidth
   })()`), 'narrow controls cover the graph or overflow')
   await js(`document.querySelector('.code-surface').scrollLeft=160`)

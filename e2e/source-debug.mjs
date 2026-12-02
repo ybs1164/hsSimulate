@@ -33,10 +33,10 @@ async function waitResult(expected) {
 }
 async function waitPlayback() {
   for(let i=0;i<160;i++){
-    if(await js(`document.querySelector('#code-stop-playback').disabled&&document.querySelector('.code-surface').dataset.calculating!=='true'`))return
+    if(await js(`document.querySelector('.code-surface').dataset.calculating!=='true'`))return
     await sleep(50)
   }
-  throw new Error('execution playback did not finish')
+  throw new Error('evaluation did not finish')
 }
 const shot = async name => writeFileSync(join(artifacts, name), Buffer.from((await send('Page.captureScreenshot', { format: 'png' })).result.data, 'base64'))
 async function check(name, run) { checks++; try { await run(); console.log(`✓ ${name}`) } catch (e) { failures++; console.log(`✗ ${name}: ${e.message}`); await shot(`source-failure-${failures}.png`) } }
@@ -66,37 +66,30 @@ try {
   const resultText=expr=>'result :: Int\nresult = '+expr
   const run=async(text,expected)=>{await source(text);await click('#run');await waitResult(expected);await waitPlayback()}
   const field=selector=>js(`document.querySelector(${JSON.stringify(selector)})?.textContent`)
+  // Calls are browsed in the Inspector (호출 관계): the graph has no call list or playback controls.
   const callOptions=()=>js(`[...document.querySelectorAll('#code-trace-call option')].slice(1).map(o=>({id:o.value,label:o.textContent}))`)
   const call=async(id)=>js(`(()=>{const s=document.querySelector('#code-trace-call');s.value=${JSON.stringify(id)};s.dispatchEvent(new Event('change'))})()`)
+  const callsOf=async name=>(await callOptions()).filter(o=>o.label.includes(' '+name+' ')||o.label.endsWith(' '+name))
   const args=()=>js(`[...document.querySelectorAll('[data-trace-arg]')].map(e=>[e.dataset.traceArg,e.textContent])`)
   const returned=()=>field('.code-trace-return')
   const eq=(a,b,reason)=>expect(JSON.stringify(a)===JSON.stringify(b),reason+': '+JSON.stringify(a))
   const add='add :: Int -> Int -> Int\nadd x y = x + y\n'+resultText('add 3 5')
-  await check('add history reveals only known arguments and return; seek, pause and resume never launch another Worker',async()=>{
+  await check('add call shows its arguments, return, site and definition; browsing never launches another Worker',async()=>{
     await run(add,'8')
     const workerCount=await js('window.runs')
-    const addCall=(await callOptions()).find(o=>o.label.includes(' add '))
+    const [addCall]=await callsOf('add')
     await call(addCall.id);eq(await args(),[['x','3'],['y','5']],'argument mapping');eq(await returned(),'8','return')
+    eq(await field('.code-crumb-call'),`호출 #${addCall.id}`,'opened call not named in the breadcrumb')
+    expect(await js(`[...document.querySelectorAll('.code-node-value')].some(v=>v.textContent==='= 8')`),'returned value not on the graph')
     await shot('add-call.png')
     await click('#code-trace-site');eq(await field('#code-source-preview mark'),'add 3 5','call site')
     await click('#code-trace-definition');eq(await field('#code-source-preview mark'),'add x y = x + y','definition')
-    await click('#code-history-first')
-    eq((await callOptions()).length,0,'future call visible')
-    for(let i=0;i<15;i++){await click('#code-history-next');if(await js(`document.querySelector('#code-trace-call').value`)===addCall.id)break}
-    eq(await args(),[['x','미평가'],['y','미평가']],'arguments leaked from future')
-    eq(await returned(),'미평가','return leaked from future')
-    await shot('add-entry-unevaluated.png')
-    await click('#code-history-prev');expect((await callOptions()).every(x=>x.id!==addCall.id),'previous retained future frame')
-    await click('#code-history-next')
-    const step=await field('#code-history-position')
-    await js(`document.querySelector('#code-stop-playback').click();document.querySelector('#code-stop-playback').click()`)
-    await sleep(240);eq(await field('#code-history-position'),step,'pause moved step')
-    await click('#code-stop-playback');await waitPlayback();eq(await js('window.runs'),workerCount,'history reevaluated')
+    eq(await js('window.runs'),workerCount,'browsing reevaluated')
     await waitResult('8')
   })
   await check('factorial and mutual recursion have separate calls, arguments, returns and parents',async()=>{
     await run('fac :: Int -> Int\nfac n = if n <= 1 then 1 else n * fac (n - 1)\n'+resultText('fac 4'),'24')
-    const frames=(await callOptions()).filter(o=>o.label.includes(' fac '))
+    const frames=await callsOf('fac')
     eq(frames.length,4,'factorial frames')
     for(const [i,entry] of frames.entries()){
       await call(entry.id)
@@ -106,12 +99,12 @@ try {
     }
     await shot('factorial-calls.png')
     await run('evenN :: Int -> Bool\nevenN n = if n == 0 then True else oddN (n - 1)\noddN :: Int -> Bool\noddN n = if n == 0 then False else evenN (n - 1)\nresult :: Bool\nresult = evenN 2','True')
-    const calls=await callOptions(),even=calls.find(c=>c.label.includes(' evenN ')),odd=calls.find(c=>c.label.includes(' oddN '))
+    const [even]=await callsOf('evenN'),[odd]=await callsOf('oddN')
     expect(odd?.label.includes('부모 #'+even.id),'mutual recursion parent')
   })
   await check('map calls keep captured values, distinct arguments and their map sites',async()=>{
     await run('shift :: Int -> Int -> Int\nshift d x = d + x\nresult :: [Int]\nresult = map (shift 2) [1,3] ++ map (shift 10) [1,3]','[3,5,11,13]')
-    const frames=(await callOptions()).filter(o=>o.label.includes(' shift '))
+    const frames=await callsOf('shift')
     eq(frames.length,4,'map frames')
     for(const [i,entry] of frames.entries()){
       await call(entry.id)
@@ -133,50 +126,43 @@ try {
     eq(await args(),[['arg1','[8, 미평가]'],['arg2','미평가']],'unexpected demand')
     expect((await field('.code-trace-inspector')).includes('2 · (x:xs) y'),'selected pattern missing')
     await shot('pattern-unevaluated.png')
-    for (let i = 0; i < 40 && !(await field('#code-history-position')).includes('방정식 선택'); i++) await click('#code-history-prev')
-    eq(await field('#code-source-preview mark'),'first (x:xs) y = x','selected equation source')
   })
-  await check('runtime error source and rewind, then edit, recovery and calculation stop',async()=>{
+  await check('runtime error source and node, then edit, recovery and calculation stop',async()=>{
     await source('bad :: Int -> Int\nbad x = div 1 x\n'+resultText('bad 0'))
     await click('#run');await waitResult('error')
     eq(await field('#code-source-preview mark'),'div 1 x','error origin')
     expect((await field('.code-graph-heading')).startsWith('bad ::'),'error graph does not show its origin')
-    for(let i=0;i<8;i++){await click('#code-history-prev');if((await field('#code-history-position')).includes('노드 오류')&&(await field('#code-source-preview mark'))==='div 1 x')break}
-    expect((await field('.code-inspector')).includes('이 단계의 오류'),'historical error missing')
+    const [badCall]=await callsOf('bad');await call(badCall.id)
+    expect(await js(`[...document.querySelectorAll('.code-node[data-state="error"] + .code-node-strip .code-node-value')].some(v=>v.textContent==='오류')`),'error node has no 오류 chip')
     await shot('runtime-error-step.png')
-    await click('#code-history-first');expect((await callOptions()).length===0,'error rewind retained calls')
     await run(add,'8')
     await js(`(()=>{const e=document.querySelector('#code-input');e.value+='\\n-- edit';e.dispatchEvent(new Event('input'))})()`)
-    expect(await js(`document.querySelector('.code-history').hidden&&!document.querySelector('.code-result')`),'edit retained history')
+    expect(await js(`!document.querySelector('.code-node[data-state="done"]')&&!document.querySelector('.code-result')`),'edit retained the run')
     await source(resultText('6 * 7'))
     await js(`document.querySelector('#run').click();document.querySelector('#code-stop').click()`)
-    await sleep(250);expect(await js(`document.querySelector('.code-history').hidden&&document.querySelector('.code-result').textContent.includes('중단')`),'cancel leaked old messages')
+    await sleep(250);expect(await js(`!document.querySelector('.code-node[data-state="done"]')&&document.querySelector('.code-result').textContent.includes('중단')`),'cancel leaked old messages')
     await run(resultText('6 * 7'),'42')
   })
-  await check('record limit, long graph location and narrow viewport controls',async()=>{
+  await check('record limit is reported; long graphs scroll and zoom; narrow viewport keeps the run and zoom controls',async()=>{
     const fib=readFileSync(new URL('../test/fixtures/source-complex/cases/05_fibonacci_window.hs',import.meta.url),'utf8')
     await run(fib,'104')
-    expect((await field('#code-history-position')).includes('생략'),'record clipping indicator missing')
+    expect((await field('.code-runtime-status')).includes('생략'),'record clipping indicator missing')
     await shot('record-limit.png')
     const items=Array.from({length:80},(_,i)=>i+1).join(',')
     await run('result :: [Int]\nresult = ['+items+']','['+items+']')
-    for(let i=0;i<12;i++){await click('#code-history-prev');if(await js(`!document.querySelector('#code-history-find').disabled&&document.querySelector('.code-step-node text')?.textContent==='80'`))break}
-    await click('#code-history-find')
-    expect(await js(`document.activeElement.classList.contains('code-step-node')&&document.querySelector('.code-surface').scrollTop>0`),'long graph node was not found')
-    const oldScroll=await js(`document.querySelector('.code-surface').scrollTop`)
-    await click('#code-history-prev')
-    eq(await js(`document.querySelector('.code-surface').scrollTop`),oldScroll,'step reset graph scroll')
+    expect(await js(`(()=>{const s=document.querySelector('.code-surface');return s.scrollHeight>s.clientHeight})()`),'long graph does not scroll')
+    await click('#code-fit')
+    expect(await js(`(()=>{const s=document.querySelector('.code-surface');return parseFloat(document.querySelector('.code-graph-sheet').style.zoom)<1&&s.scrollTop===0})()`),'fit did not zoom out')
+    await click('#code-zoom-in')
+    eq(await js(`document.querySelector('#code-zoom-level').textContent`),`${Math.round(parseFloat(await js(`document.querySelector('.code-graph-sheet').style.zoom`))*100)}%`,'zoom level label')
     await send('Emulation.setDeviceMetricsOverride',{width:420,height:820,deviceScaleFactor:1,mobile:false})
     await sleep(150)
-    expect(await js(`(()=>{const b=document.querySelector('#code-history-next').getBoundingClientRect();return b.width>0&&b.right<=innerWidth})()`),'mobile controls clipped')
-    await click('#code-history-next');await shot('narrow-history.png')
+    expect(await js(`(()=>{const r=document.querySelector('#run').getBoundingClientRect(),z=document.querySelector('.code-zoom').getBoundingClientRect();return r.width>0&&r.right<=innerWidth&&z.width>0&&z.right<=innerWidth})()`),'mobile controls clipped')
+    await shot('narrow-graph.png')
   })
   const viewport = (width, height) => send('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: false })
   const fixture = name => readFileSync(new URL(`../test/fixtures/source-scope/${name}.hs`, import.meta.url), 'utf8').replace(/\r\n/g, '\n')
-  const body = '.code-scope:has(.code-call-badge:not([hidden]))'
-  const summary = '.code-call-browser > summary'
-  const callRows = () => js(`[...document.querySelectorAll('.code-call-row')].map(row=>({id:row.querySelector('button').dataset.openCall,label:row.querySelector('button').textContent,values:row.querySelector('.code-call-values').textContent}))`)
-  const openRow = id => click(`.code-call-row [data-open-call="${id}"]`)
+  const body = '.code-scope:not([data-call-id=""])'
   async function waitFor(expression, problem) {
     for (let i = 0; i < 40; i++) {
       if (await js(expression)) return
@@ -184,13 +170,12 @@ try {
     }
     throw new Error(problem)
   }
-  const tone = () => js(`document.querySelector(${JSON.stringify(body)})?.dataset.scopeTone`)
-  const callBadge = () => field(`${body} .code-call-badge`)
+  const callBadge = () => field('.code-crumb-call')
   const selectedBinding = () => js(`[...document.querySelectorAll('.code-related')].map(node=>[node.dataset.codeBinding,node.dataset.callId])`)
   const namedNode = (label, role) => js(`(() => {
     const root = document.querySelector(${JSON.stringify(body)})
-    const node = [...root.querySelectorAll('.code-node')].find(node => node.querySelector('text').textContent === ${JSON.stringify(label)} &&
-      (!${role ? JSON.stringify(role) : 'false'} || node.querySelector('.code-binding-role')?.textContent === ${JSON.stringify(role || '')}))
+    const node = [...root.querySelectorAll('.code-node')].find(node => node.querySelector('.code-node-name').textContent === ${JSON.stringify(label)} &&
+      (!${role ? JSON.stringify(role) : 'false'} || node.dataset.bindingRole === ${JSON.stringify(role || '')}))
     return node && '[data-code-node="' + CSS.escape(node.dataset.codeNode) + '"]'
   })()`)
   async function point(selector) {
@@ -205,20 +190,21 @@ try {
     await send('Input.dispatchKeyEvent', { type: 'keyDown', key })
     await send('Input.dispatchKeyEvent', { type: 'keyUp', key })
   }
-  async function mouse(selector) {
+  async function mouse(selector, clickCount = 1) {
     const position = await point(selector)
-    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...position, button: 'left', buttons: 1, clickCount: 1 })
-    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...position, button: 'left', clickCount: 1 })
+    for (let n = 1; n <= clickCount; n++) {
+      await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...position, button: 'left', buttons: 1, clickCount: n })
+      await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...position, button: 'left', clickCount: n })
+    }
   }
-  await check('example A: keyboard binding selection, exact source, distinct g.i, and f → g transfer', async () => {
+  await check('example A: keyboard binding selection, exact source, distinct g.i, f → g transfer and double-click into a call', async () => {
     await viewport(1600, 1000)
     await run(fixture('same-name'), '9')
     const workerCount = await js('window.runs')
-    await mouse(summary)
-    await waitFor(`!!document.querySelector('.code-call-row')`, 'mouse did not expand the call summary')
-    const [f] = await callRows()
-    await openRow(f.id)
-    const fTone = await tone()
+    const [f] = await callsOf('f'), [g] = await callsOf('g')
+    // Double-clicking the f call in result's graph opens that recorded call.
+    await mouse(await namedNode('f'), 2)
+    await waitFor(`document.querySelector('.code-crumb-call')?.textContent === ${JSON.stringify(`호출 #${f.id}`)}`, 'double click did not open the f call')
     const declaration = await namedNode('i', '선언')
     await js(`document.querySelector(${JSON.stringify(declaration)}).focus()`)
     await press('Enter')
@@ -228,99 +214,81 @@ try {
       [fixture('same-name').indexOf('f i') + 2, fixture('same-name').indexOf('g i') + 2, fixture('same-name').indexOf('+ i') + 2].map(String), 'exact variable spans')
     expect(await js(`document.querySelectorAll('.code-binding-edge[marker-end]').length === 4`), 'binding and data flow edges not highlighted')
     expect((await field('.code-binding-detail')).includes(`f의 매개변수 i · 호출 #${f.id} · 현재 값 3`), 'f binding details')
-    expect(await js(`document.activeElement.matches('.code-selected:focus-visible') && getComputedStyle(document.querySelector('.code-selected .code-focus-outline')).stroke !== 'none'`), 'keyboard focus ring missing')
+    expect(await js(`document.activeElement.matches('.code-selected:focus-visible') && getComputedStyle(document.activeElement).outlineStyle !== 'none'`), 'keyboard focus ring missing')
     await shot('scope-a-f-binding.png')
     await press('Escape')
     eq(await selectedBinding(), [], 'Escape left linked nodes')
-    const [g] = await callRows()
-    eq(g.values, 'i=3 → 6', 'g summary')
-    await openRow(g.id)
-    await mouse((await namedNode('i', '선언')) + ' .code-node-card')
+    await call(g.id)
+    eq(await args(), [['i', '3']], 'g argument'); eq(await returned(), '6', 'g return')
+    await mouse(await namedNode('i', '선언'))
     const gLinked = await selectedBinding()
     expect(gLinked.length === 2 && gLinked.every(([id, call]) => id !== linked[0][0] && call === g.id), 'equal runtime value merged f and g')
     expect((await field('.code-binding-detail')).includes(`g의 매개변수 i · 호출 #${g.id} · 현재 값 3`), 'g binding details')
     expect((await field('.code-argument-origin')).includes(`f · 호출 #${f.id} · i → g · i · 호출 #${g.id}`), 'f → g source edge missing')
-    expect(await tone() !== fTone, 'A function tones should be distinct')
     await shot('scope-a-g-transfer.png')
     await mouse('.code-binding-detail + .code-argument-origin button')
     eq(await callBadge(), `호출 #${f.id}`, 'origin navigation call')
     eq(await selectedBinding(), linked, 'origin navigation variable')
-    eq(await tone(), fTone, 'origin navigation color')
-    await mouse(summary)
-    expect(!(await js(`document.querySelector('.code-call-browser').open`)), 'summary did not collapse')
-    eq(await selectedBinding(), linked, 'collapse cleared selection')
-    await mouse(summary)
-    eq(await tone(), fTone, 'reopen changed color')
-    eq(await callBadge(), `호출 #${f.id}`, 'reopen changed call ID')
+    await click('.code-crumb-back')
+    expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && document.querySelector('.code-crumb-back').hidden`), '← 코드 did not return to the entry')
     eq(await js('window.runs'), workerCount, 'graph selection reevaluated')
-    await click('#code-history-first')
-    expect(await js(`!document.querySelector('.code-result, .code-related, .code-call-badge:not([hidden]), .code-call-row')`), 'rewind showed final result or future call data')
-    await click('#code-history-next');await click('#code-history-prev')
-    eq((await callOptions()).length, 0, 'step backwards retained future calls')
-    await click('#code-stop-playback')
-    await waitResult('9')
-    eq(await js('window.runs'), workerCount, 'replay reevaluated')
   })
   await check('example B: filter, map, separate adjust invocations, branch and recursive transfer', async () => {
     await viewport(1840, 1100)
     await run(fixture('pipeline'), '49')
     const workerCount = await js('window.runs')
-    await click(summary)
-    await waitFor(`!!document.querySelector('.code-call-row')`, 'score summary did not open')
-    const score = (await callRows()).find(row => row.label.startsWith('score · '))
-    await openRow(score.id)
+    const [score] = await callsOf('score')
+    await call(score.id)
     for (const [operation, expected] of [['filter', '[2, 4, 6]'], ['map', '[6, 16, 27]']]) {
-      await mouse((await namedNode(operation)) + ' .code-node-card')
+      const node = await namedNode(operation)
+      expect(await js(`document.querySelector(${JSON.stringify(node)} + ' + .code-node-strip .code-node-value')?.textContent === ${JSON.stringify('= ' + expected)}`), operation + ' value chip differs')
+      await mouse(node)
       expect(await js(`[...document.querySelectorAll('.code-inspector p')].some(p=>p.textContent === ${JSON.stringify('이 단계의 노드 값 · ' + expected)})`), operation + ' recorded value differs')
     }
-    const adjustments = (await callRows()).filter(row => row.label.startsWith('adjust · '))
-    eq(adjustments.map(row => row.values).sort(), ['i=3, x=2 → 6', 'i=3, x=4 → 16', 'i=3, x=6 → 27'], 'individual adjust results')
+    const adjustments = await callsOf('adjust')
+    const values = []
+    for (const row of adjustments) { await call(row.id); values.push([JSON.stringify(await args()), await returned()]) }
+    eq(values.map(([a, r]) => a + ' → ' + r).sort(), ['[["i","3"],["x","2"]] → 6', '[["i","3"],["x","4"]] → 16', '[["i","3"],["x","6"]] → 27'], 'individual adjust results')
     expect(new Set(adjustments.map(row => row.id)).size === 3, 'adjust call IDs collapsed')
-    let adjustTone
-    for (const row of adjustments) {
-      if (!row.values.includes('x=6')) {
-        await openRow(row.id)
-        eq(await callBadge(), `호출 #${row.id}`, 'adjust body ID')
-        adjustTone ??= await tone()
-        eq(await tone(), adjustTone, 'adjust color between distinct calls')
-        expect((await field(`${await namedNode('if')} .code-node-state`)).includes(row.values.includes('x=2') ? 'else 선택' : 'then 선택'), 'recorded if branch not visible')
-        await click(`.code-call-list > button[data-open-call="${score.id}"]`)
-      }
+    let six
+    for (const [index, row] of adjustments.entries()) {
+      await call(row.id)
+      eq(await callBadge(), `호출 #${row.id}`, 'adjust body ID')
+      const x = JSON.parse(values[index][0])[1][1]
+      expect(await js(`document.querySelector(${JSON.stringify(await namedNode('if'))}).dataset.branch`) === (x === '2' ? 'else' : 'then'), 'recorded if branch not visible')
+      if (x === '6') six = row
     }
-    const six = adjustments.find(row => row.values.includes('x=6'))
-    await openRow(six.id)
-    eq(await tone(), adjustTone, 'adjust color between distinct calls')
-    const children = await callRows()
-    eq(children.map(row => row.values), ['i=6 → 21', 'i=3 → 6'], 'triangular and bonus call relation')
-    const ifNode = await namedNode('if')
-    expect((await field(ifNode + ' .code-node-state')).includes('then 선택'), 'adjust 3 6 branch label')
+    await call(six.id)
+    const children = (await callOptions()).filter(o => o.label.includes('부모 #' + six.id))
+    const childValues = []
+    for (const child of children) { await call(child.id); childValues.push(JSON.stringify(await args()) + ' → ' + await returned()) }
+    eq(childValues, ['[["i","6"]] → 21', '[["i","3"]] → 6'], 'triangular and bonus call relation')
+    await call(six.id)
+    expect(await js(`document.querySelector(${JSON.stringify(await namedNode('if'))}).dataset.branch === 'then'`), 'adjust 3 6 branch label')
     expect(await js(`document.querySelectorAll('.code-edge[data-branch="taken"]').length === 1 && document.querySelectorAll('.code-edge[data-branch="other"]').length === 1`), 'chosen and alternate branch edges indistinguishable')
-    await mouse((await namedNode('i', '선언')) + ' .code-node-card')
+    await mouse(await namedNode('i', '선언'))
     expect((await field('.code-argument-origin')).includes(`score · 호출 #${score.id} · i → adjust · i · 호출 #${six.id}`), 'captured argument lost score environment')
     await js(`document.querySelector('.code-surface').scrollTo(0,0)`)
     await shot('scope-b-adjust.png')
-    await openRow(children[0].id)
-    const recursive = (await callRows()).find(row => row.values.startsWith('i=5 '))
-    await mouse((await namedNode('i', '선언')) + ' .code-node-card')
-    const outer = await selectedBinding(), recursiveTone = await tone()
+    await call(children[0].id)
+    const recursive = (await callOptions()).find(o => o.label.includes('부모 #' + children[0].id) && o.label.includes(' triangular'))
+    await mouse(await namedNode('i', '선언'))
+    const outer = await selectedBinding()
     expect(outer.length > 1 && outer.every(([, call]) => call === children[0].id), 'triangular 6 binding leaked')
-    await openRow(recursive.id)
+    await call(recursive.id)
     eq(await selectedBinding(), [], 'switching recursive call retained another call selection')
-    await mouse((await namedNode('i', '선언')) + ' .code-node-card')
+    await mouse(await namedNode('i', '선언'))
     eq(await selectedBinding(), outer.map(([key]) => [key, recursive.id]), 'recursive declaration identity and call isolation')
-    eq(await tone(), recursiveTone, 'recursive color consistency')
     expect((await field('.code-binding-detail')).includes('현재 값 5'), 'wrong recursive argument')
     await shot('scope-b-recursion.png')
-    await click(summary);await click(summary)
-    eq(await selectedBinding(), outer.map(([key]) => [key, recursive.id]), 'collapse cleared recursive selection')
     await waitResult('49')
     eq(await js('window.runs'), workerCount, 'opening bodies recalculated')
     await click('#run');await waitResult('49')
     eq(await selectedBinding(), [], 'rerun retained old selection')
     await js(`document.querySelector('#code-input').value += '\\n-- edit';document.querySelector('#code-input').dispatchEvent(new Event('input'))`)
-    expect(await js(`document.querySelector('.code-history').hidden && !document.querySelector('.code-result, .code-related, .code-call-badge:not([hidden])')`), 'edit retained call or binding')
+    expect(await js(`!document.querySelector('.code-result, .code-related, .code-node[data-state="done"]') && document.querySelector('.code-crumb-call').hidden`), 'edit retained call or binding')
     await click('#code-convert')
-    expect(!(await js(`!!document.querySelector('.code-related, .code-call-badge:not([hidden])')`)), 'reconversion retained stale selection')
+    expect(!(await js(`!!document.querySelector('.code-related, .code-crumb-call:not([hidden])')`)), 'reconversion retained stale selection')
   })
   await check('narrow touch viewport with long function name, long arguments and many calls', async () => {
     await viewport(420, 820)
@@ -331,35 +299,31 @@ try {
     const code = `${name} :: [Int] -> Int -> Int\n${name} xs i = foldl (+) 0 xs + i\nresult :: [Int]\nresult = map (${name} [${items}]) [${input}]`
     try {
       await run(code, '[' + Array(14).fill('213').join(',') + ']')
-      await click(summary)
-      await waitFor(`!!document.querySelector('.code-call-row')`, 'long call summary did not open')
-      const rows = await callRows()
+      const rows = await callsOf(name)
       eq(rows.length, 14, 'equal-valued calls were grouped')
-      expect(rows.every(row => row.label.includes(name) && row.values.startsWith('xs=[1, 2, 3')), 'long argument/name lost')
-      expect(await js(`(() => {const e=document.querySelector('.code-call-list');const btn=e.querySelector('button');return e.scrollHeight>e.clientHeight && e.scrollWidth<=e.clientWidth+1 && btn.getBoundingClientRect().right<=innerWidth})()`), 'narrow call browser overflow or wrapped control clipped')
+      await click('.mobile-tabs [data-view="inspector"]')
+      await call(rows[0].id)
+      expect((await args())[0][1].startsWith('[1, 2, 3'), 'long argument lost')
+      expect(await js(`document.querySelector('#code-trace-call').getBoundingClientRect().right <= innerWidth`), 'call selector clipped')
+      await click('.mobile-tabs [data-view="canvas"]')
+      await waitFor(`document.querySelector('.code-crumb-call:not([hidden])')?.textContent === ${JSON.stringify(`호출 #${rows[0].id}`)}`, 'call did not open its body')
       await shot('scope-narrow-calls.png')
-      const position = await point(`.code-call-row [data-open-call="${rows[0].id}"]`)
-      await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [position] })
-      await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
-      await waitFor(`document.querySelector('.code-call-badge:not([hidden])')?.textContent === ${JSON.stringify(`호출 #${rows[0].id}`)}`, 'touch did not open body')
-      eq(await callBadge(), `호출 #${rows[0].id}`, 'touch did not open body')
-      await click(summary)
-      const declaration = (await namedNode('i', '선언')) + ' .code-node-card'
-      const nodePosition = await point(declaration)
+      const nodePosition = await point(await namedNode('i', '선언'))
       await send('Input.dispatchTouchEvent', { type: 'touchStart', touchPoints: [nodePosition] })
       await send('Input.dispatchTouchEvent', { type: 'touchEnd', touchPoints: [] })
       await waitFor(`!!document.querySelector('.code-related')`, 'touch did not select binding')
       expect((await selectedBinding()).length === 2, 'touch did not select binding')
-      expect(await js(`document.querySelector('.code-call-badge:not([hidden])').getBoundingClientRect().right <= innerWidth`), 'call badge clipped')
+      expect(await js(`document.querySelector('.code-crumb-call:not([hidden])').getBoundingClientRect().right <= innerWidth`), 'call chip clipped')
       await shot('scope-narrow-binding.png')
     } finally {
       await send('Emulation.setTouchEmulationEnabled', { enabled: false })
     }
   })
-  await check('main IO waits in the Inspector, resumes one Worker and hides final output on rewind', async () => {
+  await check('main IO waits in the Inspector and resumes one Worker', async () => {
     await viewport(1600, 1000)
     const workerCount = await js('window.runs')
     await source('main :: IO ()\nmain = do\n  putStrLn "Name?"\n  name <- getLine\n  putStrLn name')
+    expect(await js(`document.querySelector('#run').textContent.includes('실행 main')`), 'IO main is not run (실행)')
     await click('#run')
     await waitFor(`document.activeElement.id === 'code-stdin'`, 'getLine did not open and focus the Inspector')
     expect((await field('.code-output')).includes('Name?'), 'output before input missing')
@@ -367,11 +331,7 @@ try {
     await js(`document.querySelector('.code-stdin').requestSubmit()`)
     await waitResult('IO 실행 완료 · 출력 3줄')
     expect((await field('.code-output')).includes('Ada'), 'resumed output missing')
-    await click('#code-history-first')
-    expect(await js(`!document.querySelector('.code-result, .code-output')`), 'rewind revealed future IO output')
-    await click('#code-stop-playback')
-    await waitResult('IO 실행 완료 · 출력 3줄')
-    eq(await js('window.runs'), workerCount + 1, 'getLine or playback launched another Worker')
+    eq(await js('window.runs'), workerCount + 1, 'getLine launched another Worker')
   })
   console.log(errors.length ? errors.join('\n') : 'No page or console errors.')
   console.log(`${checks-failures}/${checks} visual debugger UI checks passed`)

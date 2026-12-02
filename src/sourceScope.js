@@ -4,15 +4,6 @@ export function scopeName(doc, bodyId) {
   return def?.label || bodyId
 }
 
-export function scopeTone(doc, bodyId) {
-  const owner = doc.nodes[bodyId]?.sourceOwner || bodyId
-  const fn = doc.functions.find(fn => fn.id === owner)
-  let hash = 0
-  const name = fn ? `${fn.moduleName}.${fn.name}` : owner.replace(/^code:[^:]+:/, '')
-  for (const char of name) hash = (Math.imul(hash, 31) + char.codePointAt(0)) >>> 0
-  return hash % 6
-}
-
 export function sourceBinding(doc, bodyId, nodeId, call) {
   const graph = doc.functionBodies[bodyId]
   const node = graph?.[nodeId]
