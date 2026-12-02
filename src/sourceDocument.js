@@ -70,7 +70,7 @@ export class SourceDocument {
       this.replaceFiles(data.files)
       this.viewFile(data.viewed)
       this.moduleName = data.moduleName
-    } else if (typeof data.source === 'string') this.edit(data.source)
+    } else if (typeof data.source === 'string') { this.text = data.source; this.invalidate() } // as saved: no re-save
     else return false
     if (!this.convert(data.version, false)) return false
     const target = this.document.functions.find(fn => fn.id === data.selected)

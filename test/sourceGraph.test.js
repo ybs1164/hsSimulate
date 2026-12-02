@@ -123,7 +123,8 @@ test('conversion is atomic: failure preserves last document and storage; edits i
   assert.ok(model.highlight)
   model.edit('result :: Int\nresult = unknown')
   assert.equal(model.stale, true); assert.equal(model.result, null); assert.equal(model.highlight, null)
-  assert.equal(model.convert(), false); assert.equal(writes.length, 1)
+  // The code is the project: the draft is saved as typed, the last good document stays.
+  assert.equal(model.convert(), false); assert.equal(writes.length, 2); assert.equal(writes[1].source, 'result :: Int\nresult = unknown')
   assert.equal(JSON.stringify(model.document), before); assert.equal(model.evaluate(), null)
   model.edit(valueCode('6 * 7')); assert.equal(model.convert(), true)
   assert.equal(model.document.version, 2); assert.equal(model.result, null); assert.equal(model.highlight, null)

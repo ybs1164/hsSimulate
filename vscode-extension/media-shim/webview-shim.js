@@ -30,12 +30,10 @@
     return click.call(this)
   }
 
-  // A .hs file sent from the editor: open the code tab, paste, convert.
+  // A .hs file sent from the editor: paste it into the code editor, convert.
   function load({ text, name }) {
-    const tab = document.getElementById('code-tab')
     const input = document.getElementById('code-input')
-    if (!tab || !input) { setTimeout(() => load({ text, name }), 50); return }
-    if (tab.getAttribute('aria-selected') !== 'true') tab.click()
+    if (!input) { setTimeout(() => load({ text, name }), 50); return }
     document.getElementById('code-paste-mode')?.click()
     input.value = text
     input.dispatchEvent(new Event('input', { bubbles: true }))

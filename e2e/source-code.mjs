@@ -62,11 +62,12 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
   for (let i = 0; i < 80; i++) { try { await fetch(`http://127.0.0.1:${port}`); break } catch { await sleep(100) } }
   await send('Page.navigate', { url: `http://127.0.0.1:${port}` })
-  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-tab')`).catch(() => false)); i++) await sleep(100)
+  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-input')`).catch(() => false)); i++) await sleep(100)
   await sleep(450)
-  const manual = await snapshot(), example = 'add :: Int -> Int -> Int\nadd x y = x + y\n\nresult :: Int\nresult = add 3 5\n'
+  const example = 'add :: Int -> Int -> Int\nadd x y = x + y\n\nresult :: Int\nresult = add 3 5\n'
   await check('add/result → 8; calls and definitions have distinct exact source highlights; returned values on nodes', async () => {
-    await click('#code-tab'); await source(example)
+    expect(await js(`!document.querySelector('#code-tab, #manual-tab, #graph-canvas')`), 'the manual graph tab is still there')
+    await source(example)
     expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && document.querySelector('#run').textContent.includes('평가 result')`), 'entry value not shown')
     await click('#run')
     await waitResult('8');await waitPlayback()
@@ -76,7 +77,7 @@ try {
     await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === 'add').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add 3 5'`), 'call span incorrect')
     expect(await js(`Number(document.querySelector('#code-source-preview mark').dataset.start)`) === example.lastIndexOf('add 3 5'), 'wrong call offset')
-    // Real pointer resize in code mode; manual graph stays untouched.
+    // Real pointer resize of the code column.
     const r = await js(`(() => { const r = document.querySelector('.workspace-resizer').getBoundingClientRect(); return { x:r.x+4, y:r.y+100 } })()`)
     const oldWidth = await js(`document.querySelector('.sidebar').getBoundingClientRect().width`)
     await send('Input.dispatchMouseEvent', { type: 'mousePressed', x: r.x, y: r.y, button: 'left', buttons: 1, clickCount: 1 })
@@ -85,17 +86,16 @@ try {
     await sleep(150)
     expect(oldWidth >= 300 && await js(`document.querySelector('.sidebar').getBoundingClientRect().width`) === oldWidth + 120, 'code-mode Workspace default width or pointer resize failed')
     await shot('source-result-8.png')
-    await click('.code-inspector button')
+    await js(`[...document.querySelectorAll('.code-inspector button')].find(b => b.textContent.includes('정의로 이동')).click()`)
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add x y = x + y'`), 'definition span incorrect')
     expect(await js(`document.querySelectorAll('.code-edge').length === 5`), 'parameter/ref/operator/output connections missing')
     expect(await js(`document.querySelector('#run').disabled`), 'function with parameters should not run directly')
     await js(`[...document.querySelectorAll('.code-node[data-kind="ref"]')].find(n => n.querySelector('.code-node-name').textContent === '↪ x').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'x'`), 'parameter occurrence span incorrect')
     await shot('source-add-definition.png')
-    expect(await snapshot() === manual, 'conversion modified manual project')
   })
-  await check('stale code cancels results/highlights; all failed conversions preserve last successful graph and storage', async () => {
-    const saved = await savedCode(), functions = await js(`document.querySelector('.code-graph-sheet').textContent`)
+  await check('stale code cancels results/highlights; all failed conversions preserve the last successful graph; drafts autosave', async () => {
+    const functions = await js(`document.querySelector('.code-graph-sheet').textContent`)
     for (const [text, reason] of [
       ['result :: Int\nresult = missing', '정의되지 않은'],
       ['result :: Int\nresult = 1\nresult = 2', '중복'],
@@ -106,7 +106,7 @@ try {
     ]) {
       await source(text)
       expect((await js(`document.querySelector('#code-status').textContent`)).includes(reason), 'wrong diagnostic: ' + reason)
-      expect(await savedCode() === saved && await snapshot() === manual, 'failed conversion overwrote saved data')
+      expect(JSON.parse(await savedCode()).source === text, 'the draft was not saved as typed')
       expect(await js(`document.querySelector('.code-graph-sheet').textContent`) === functions, 'last successful graph lost')
       expect(await js(`document.querySelector('#run').disabled && !document.querySelector('#code-source-preview mark') && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'stale result or highlight remains')
     }
@@ -119,7 +119,6 @@ try {
     await source('main :: IO ()\nmain = print answer\nanswer :: Int\nanswer = 6 * 7')
     await click('#run'); await waitResult('IO 실행 완료 · 출력 1줄')
     expect(await js(`document.querySelector('.code-output')?.textContent === '42\\n'`), 'imported main not evaluated independently')
-    expect(await snapshot() === manual, 'imported main replaced manual main')
   })
   await check('runtime errors identify a node; correction clears it; source restore never restores old results', async () => {
     await source('result :: Int\nresult = (9007199254740991 + 1) `div` 0')
@@ -129,15 +128,10 @@ try {
     expect(await js(`document.querySelector('.code-result')?.dataset.result === '8' && !document.querySelector('.code-node[data-state="error"]')`), 'correction did not clear error')
     const saved = await savedCode()
     await reloadApp(js)
-    expect(await snapshot() === manual && await savedCode() === saved, 'reload modified project/source storage')
-    await click('#code-tab')
+    expect(await savedCode() === saved, 'reload modified source storage')
     expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && !!document.querySelector('.code-node') && !document.querySelector('.code-result, #code-source-preview mark, .code-node[data-state="done"]')`), 'restored transient result or lost source')
-    await click('#manual-tab')
-    expect(await js(`!document.querySelector('#manual-tools').hidden && document.querySelector('#run').textContent.includes('main') && !document.querySelector('#reset').disabled`), 'manual controls not restored')
-    expect(await snapshot() === manual, 'manual state changed')
   })
   await check('raw recursion/list/HOF cases 03–09 execute through the Worker with expected results',async()=>{
-    await click('#code-tab')
     const fixtures=new URL('../test/fixtures/source-complex/',import.meta.url)
     const cases=JSON.parse(readFileSync(new URL('manifest.json',fixtures),'utf8')).cases.slice(2)
     for(const c of cases){
@@ -162,47 +156,60 @@ try {
     await js(`document.querySelector('#run').click();document.querySelector('#code-stop').click()`);await sleep(250)
     expect(await js(`document.querySelector('.code-result')?.textContent.includes('사용자가 계산을 중단')`),'Worker stop failed')
     await click('#run');await waitResult('11')
-    await click('#run');await click('#manual-tab');await sleep(300);await click('#code-tab')
-    expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-node[data-state="done"],.code-node[data-state="running"]')`),'Worker reply leaked after mode switch')
-    await click('#manual-tab')
+    await click('#run');await source('result :: Int\nresult = 4 + 7');await sleep(300)
+    expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-node[data-state="done"],.code-node[data-state="running"]')`),'Worker reply leaked after reconverting')
   })
-  await check('manual node creation, wiring, execution animation and autosave still work after source analysis', async () => {
-    const analysisBefore = await savedCode()
-    await js(`(() => { const input = document.querySelector('.search input'); input.value = '(+)'; input.dispatchEvent(new Event('input'));
-      const item = [...document.querySelectorAll('.function-library-item')].find(el => el.querySelector('b').textContent === '(+)'); item.parentElement.querySelector('.add-call').click() })()`)
-    await sleep(200)
-    const id = await js(`document.querySelector('.param-slot').dataset.functionId`)
-    for (const [index, value] of [[0, '3'], [1, '5']]) {
-      await click(`.param-slot[data-function-id="${id}"][data-index="${index}"]`)
-      await js(`(() => { const input = document.querySelector('.literal-input'); input.value = '${value}'; input.dispatchEvent(new Event('input')); input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter' })) })()`)
-    }
-    const center = selector => js(`(() => { const r = document.querySelector(${JSON.stringify(selector)}).getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()`)
-    const drag = async (fromSel, toSel) => {
-      const from = await center(fromSel), to = await center(toSel)
-      await send('Input.dispatchMouseEvent', {type:'mousePressed',...from,button:'left',buttons:1,clickCount:1})
-      for (let i=1;i<=10;i++) await send('Input.dispatchMouseEvent', {type:'mouseMoved',x:from.x+(to.x-from.x)*i/10,y:from.y+(to.y-from.y)*i/10,button:'left',buttons:1})
-      await send('Input.dispatchMouseEvent', {type:'mouseReleased',...to,button:'left',buttons:0,clickCount:1})
-      await sleep(200)
-    }
-    // main :: IO (), so the sum is printed: main = print (3 + 5)
-    await js(`(() => { const input = document.querySelector('.search input'); input.value = ''; input.dispatchEvent(new Event('input')); document.querySelector('#prelude-library .derived-item[data-function-id="prelude:print"]').click() })()`)
-    await sleep(200)
-    const printId = await js(`[...document.querySelectorAll('.param-slot')].map(s => s.dataset.functionId).find(f => f !== ${JSON.stringify(id)})`)
-    await drag(`.out-port[data-node-id="${id}"]`, `.param-slot[data-function-id="${printId}"][data-index="0"]`)
-    await drag(`.out-port[data-node-id="${printId}"]`, '.in-port')
+  await check('editing the graph rewrites the code: wire, drop from the library, delete, literal, undo', async () => {
+    await source('result :: Int\nresult = negate _ + 3\n')
+    const center = selector => js(`(() => { const r = ${selector}.getBoundingClientRect(); return {x:r.x+r.width/2,y:r.y+r.height/2} })()`)
+    const node = name => `[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name')?.textContent === ${JSON.stringify(name)})`
+    const code = () => js(`document.querySelector('#code-input').value`)
+    // A real pointer drag: the 3's output port onto negate's empty slot (the hole).
+    const from = await center(`${node('3')}.querySelector('.code-node-port')`), to = await center(`${node('negate')}.querySelector('.code-node-slot')`)
+    await send('Input.dispatchMouseEvent', { type: 'mousePressed', ...from, button: 'left', buttons: 1, clickCount: 1 })
+    for (let i = 1; i <= 10; i++) await send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: from.x + (to.x - from.x) * i / 10, y: from.y + (to.y - from.y) * i / 10, button: 'left', buttons: 1 })
+    await send('Input.dispatchMouseEvent', { type: 'mouseReleased', ...to, button: 'left', buttons: 0, clickCount: 1 })
+    await sleep(300)
+    expect(await code() === 'result :: Int\nresult = negate 3 + _\n', `wire did not move the expression: ${JSON.stringify(await code())}`)
+    // A library item dropped on the + block's empty slot fills it.
+    await js(`(() => { const slot = ${node('+')}.querySelectorAll('.code-node-slot')[1]; const dt = new DataTransfer(); dt.setData('application/x-hs-item', JSON.stringify({ text: 'length _' }));
+      slot.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })); slot.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) })()`)
+    await sleep(300)
+    expect(await code() === 'result :: Int\nresult = negate 3 + length _\n', `drop did not fill the slot: ${JSON.stringify(await code())}`)
+    await js(`(() => { const slot = ${node('length')}.querySelector('.code-node-slot'); const dt = new DataTransfer(); dt.setData('application/x-hs-item', JSON.stringify({ text: '"hello"' }));
+      slot.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: dt })); slot.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: dt })) })()`)
+    await sleep(300)
+    await click('#run'); await waitResult('2')
+    // A literal edited in the inspector; a block deleted with the Delete key.
+    await js(`${node('3')}.click()`)
+    await js(`(() => { const f = document.querySelector('#code-literal'); f.value = '10'; f.form.requestSubmit() })()`)
+    await sleep(300)
+    expect((await code()).includes('negate 10'), 'literal edit did not rewrite the code')
+    await js(`${node('negate')}.click()`)
+    await js(`window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }))`)
+    await sleep(300)
+    expect(await code() === 'result :: Int\nresult = _ + length "hello"\n', `delete did not leave a hole: ${JSON.stringify(await code())}`)
+    // An edit that doesn't compile is refused; undo walks back.
+    await click('#undo'); await sleep(300)
+    expect((await code()).includes('negate 10'), 'undo did not restore the code')
+    expect(await js(`!!${node('negate')}`), 'undo did not restore the graph')
+    await shot('source-graph-edit.png')
+  })
+  await check('templates load as code; a played game runs in the play panel', async () => {
+    await js(`(() => { const s = document.querySelector('#code-template'); s.value = 'clickCounter'; s.dispatchEvent(new Event('change')) })()`)
+    await sleep(600)
+    expect((await js(`document.querySelector('#code-input').value`)).startsWith('import Game'), 'template not loaded')
     await click('#run')
-    expect(await js(`!!document.querySelector('.execution-mark[data-state="running"]')`), 'manual animation missing')
-    await sleep(1400)
-    expect(await js(`document.querySelector('.console-output')?.textContent === '8\\n'`), `manual output not 8: ${JSON.stringify(await js(`document.querySelector('.console-output')?.textContent`))}`)
-    const after = await snapshot()
-    await reloadApp(js)
-    expect(await snapshot() === after, 'manual autosave did not restore')
-    expect(await js(`document.querySelectorAll('.execution-mark').length === 0`), 'manual transient animation restored')
-    await click('#code-tab')
-    expect(await savedCode() === analysisBefore && await js(`document.querySelectorAll('.code-node').length > 0`), 'manual edit replaced analysis source')
+    for (let i = 0; i < 60 && !(await js(`!!document.querySelector('#play-panel:not([hidden]) .w-button')`)); i++) await sleep(100)
+    await js(`document.querySelector('#play-panel .w-button').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }))`)
+    await sleep(400)
+    expect(await js(`document.querySelector('#play-panel .play-view').textContent.includes('Clicks: 1')`), 'the game did not count a click')
+    await shot('source-game.png')
+    await click('[data-play="close"]')
+    expect(await js(`document.querySelector('#play-panel').hidden`), 'play panel did not close')
   })
   console.log(errors.length ? `Page errors:\n${errors.join('\n')}` : 'No page or console errors.')
-  console.log(`${8 - failures}/8 source UI checks passed`)
+  console.log(`${9 - failures}/9 source UI checks passed`)
   process.exitCode = failures || errors.length ? 1 : 0
 } catch (error) { console.error(error); process.exitCode = 1 }
 finally {

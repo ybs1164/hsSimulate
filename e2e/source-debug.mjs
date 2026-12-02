@@ -57,11 +57,10 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
   for (let i = 0; i < 80; i++) { try { await fetch(`http://127.0.0.1:${port}`); break } catch { await sleep(100) } }
   await send('Page.navigate', { url: `http://127.0.0.1:${port}` })
-  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-tab')`).catch(() => false)); i++) await sleep(100)
+  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-input')`).catch(() => false)); i++) await sleep(100)
   await sleep(450)
 
 
-  await click('#code-tab')
   await js(`window.runs=0;window.Worker=class extends Worker {constructor(...args){super(...args);window.runs++}}`)
   const resultText=expr=>'result :: Int\nresult = '+expr
   const run=async(text,expected)=>{await source(text);await click('#run');await waitResult(expected);await waitPlayback()}

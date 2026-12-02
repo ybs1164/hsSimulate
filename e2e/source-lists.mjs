@@ -32,7 +32,7 @@ async function js(expression) {
 const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`)
 const source = async text => { await js(`(() => { const el = document.querySelector('#code-input'); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })) })()`); await click('#code-convert'); await sleep(100) }
 // A function is opened as a user would: back to the entry, then double-clicking a
-// call to the next function on a shortest path to it (the sidebar lists none).
+// call to the next function on a shortest path to it.
 async function select(name) {
   const path = await js(`import('/src/sourceGraph.js').then(m => {
     const doc = m.compileSource(document.querySelector('#code-input').value, 1)
@@ -42,7 +42,7 @@ async function select(name) {
     const seen = new Map([[byKey(entry.id), []]]), queue = [entry]
     while (queue.length) {
       const fn = queue.shift(), route = seen.get(byKey(fn.id))
-      if (fn.name === ${JSON.stringify(name)}) return route
+      if (fn.name === ${JSON.stringify(name)}) return { route, entry: entry.name }
       for (const body of [fn.id, ...fn.equations.map(eq => eq.id)]) for (const node of Object.values(doc.functionBodies[body])) {
         const target = doc.locations[node.id]?.targetDefinition, next = target && fns.find(f => f.id === target)
         if (next && !seen.has(byKey(next.id))) { seen.set(byKey(next.id), [...route, node.label]); queue.push(next) }
@@ -51,10 +51,9 @@ async function select(name) {
     return null
   })`)
   if (!path) throw new Error(`${name} is not reachable from the entry's graph`)
-  // A fresh view (no recorded run), so a double click opens the definition.
-  await click('#manual-tab'); await click('#code-tab')
-  await js(`document.querySelector('.code-crumb-back:not([hidden])')?.click()`)
-  for (const label of path) {
+  // A fresh view (no recorded run): the entry opened from the sidebar's function list.
+  await js(`[...document.querySelectorAll('.code-library-item')].find(b => b.querySelector('b').textContent === ${JSON.stringify(path.entry)})?.click()`)
+  for (const label of path.route) {
     const opened = await js(`(() => { const n = [...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === ${JSON.stringify(label)}); n?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true })); return !!n })()`)
     if (!opened) throw new Error(`no ${label} call on the way to ${name}`)
   }
@@ -97,18 +96,19 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
   for (let i = 0; i < 80; i++) { try { await fetch(`http://127.0.0.1:${port}`); break } catch { await sleep(100) } }
   await send('Page.navigate', { url: `http://127.0.0.1:${port}` })
-  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-tab')`).catch(() => false)); i++) await sleep(100)
+  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-input')`).catch(() => false)); i++) await sleep(100)
   await sleep(450)
 
   const fixtures=new URL('../test/fixtures/source-complex/',import.meta.url),manifest=JSON.parse(readFileSync(new URL('manifest.json',fixtures),'utf8'))
   const report={kind:'CURRENT_WORKTREE_REAL_UI',originals:[],variants:[],extras:[],serviceProof:{},errors}
   const saveReport=()=>writeFileSync(join(artifacts,'browser-results.json'),JSON.stringify(report,null,2))
   const same=(a,b)=>JSON.stringify(a)===JSON.stringify(b)
-  const allStorage=()=>js(`Object.fromEntries(Object.keys(localStorage).sort().filter(k=>k!=='hs-simulate:code-document:v1').map(k=>[k,localStorage.getItem(k)]))`)
+  const allStorage=()=>js(`Object.fromEntries(Object.keys(localStorage).sort().filter(k=>!k.startsWith('hs-simulate:code-')).map(k=>[k,localStorage.getItem(k)]))`)
   const compile=async(raw,version)=>js(`import('/src/sourceGraph.js').then(m=>m.compileSource(${JSON.stringify(raw)},${version}))`)
   const shape=()=>js(`({nodes:[...document.querySelectorAll('.code-node')].map(n=>n.dataset.codeNode),edges:[...document.querySelectorAll('.code-edge > title')].map(t=>t.textContent)})`)
   async function pointer(selector){
-    const r=await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    const r=await js(`(()=>{const e=document.querySelector(${JSON.stringify(selector)});if(!e)return null;e.scrollIntoView({block:'nearest'});const r=e.getBoundingClientRect();return{x:r.x+r.width/2,y:r.y+r.height/2}})()`)
+    if(!r)throw new Error('no element '+selector)
     await send('Input.dispatchMouseEvent',{type:'mousePressed',...r,button:'left',buttons:1,clickCount:1});await send('Input.dispatchMouseEvent',{type:'mouseReleased',...r,button:'left',buttons:0,clickCount:1})
   }
   async function paste(raw){
@@ -125,8 +125,8 @@ try {
   }
   async function checkRow(list,row,run){list.push(row);try{await run(row);row.pass=true;console.log('PASS',row.id||row.name,row.value||'')}catch(e){row.pass=false;row.failure=e.stack;failures++;console.log('FAIL',row.id||row.name,e.message);saveReport();if(ws.readyState!==WebSocket.OPEN)throw e;await shot('lists-failure-'+failures+'.png')}saveReport()}
   // A nonempty disposable project; the user's profile is never opened.
-  await js(`(()=>{const t=document.querySelector('#template');t.value='blankGame';t.dispatchEvent(new Event('change'));localStorage.setItem('hs-simulate:exercises','{"preserve":true}')})()`);await sleep(300)
-  await click('#code-tab');const manualBaseline=await allStorage()
+  await js(`localStorage.setItem('hs-simulate:exercises','{"preserve":true}')`);await sleep(300)
+  const manualBaseline=await allStorage()
   for(const file of ['sourceParser.js','hsParser.js','hsCheck.js','hsLower.js','sourceGraph.js','sourceValue.js','sourcePanel.js','sourceWorker.js','evaluator.js']){
     const served=await js(`import('/src/${file}?raw').then(m=>m.default)`),local=readFileSync(new URL('../src/'+file,import.meta.url),'utf8')
     expect(served===local,'not serving latest working tree '+file);report.serviceProof[file]=true
@@ -237,7 +237,7 @@ try {
       'result :: Bool\nresult = foldl (+) True [1]',
       'result :: Int\nresult = "text"',
     ];row.diagnostics=[]
-    for(const raw of bad){const r=await paste(raw);expect(r.state==='error'&&/\d+행 \d+열/.test(r.message),'missing located diagnostic');row.diagnostics.push(r.message);expect(await savedCode()===before&&same(await allStorage(),project)&&same(await shape(),graph),'failed conversion changed successful document/store');expect(await js(`document.querySelector('#run').disabled&&!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')`),'old result/highlight remains')}
+    for(const raw of bad){const r=await paste(raw);expect(r.state==='error'&&/\d+행 \d+열/.test(r.message),'missing located diagnostic');row.diagnostics.push(r.message);expect(JSON.parse(await savedCode()).source===raw&&JSON.parse(await savedCode()).version===JSON.parse(before).version&&same(await allStorage(),project)&&same(await shape(),graph),'failed conversion changed the graph/store, or the draft was not saved');expect(await js(`document.querySelector('#run').disabled&&!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')`),'old result/highlight remains')}
     await shot('unsupported-10.png');await paste('result :: Int\nresult = 6 * 7');await evaluate('42')
   })
   await checkRow(report.extras,{name:'pattern mismatch error and correction'},async row=>{
@@ -253,8 +253,8 @@ try {
     await paste('result :: [Int]\nresult = map abs [-2,0,2]');await js(`document.querySelector('#run').click();document.querySelector('#code-stop').click()`);await sleep(200)
     expect(await js(`document.querySelector('.code-result')?.textContent.includes('사용자가 계산을 중단')`),'actual calculation stop failed')
     await click('#run');await select('result');await sleep(200);expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-node[data-state="done"]')`),'stale worker message after target selection')
-    await click('#run');await click('#manual-tab');await sleep(300);await click('#code-tab');expect(await js(`!document.querySelector('.code-result')`),'stale worker message after mode change')
-    await evaluate('[2,0,2]');const stored=await savedCode();await send('Page.reload');await sleep(800);await click('#code-tab')
+    await click('#run');await click('#code-convert');await sleep(300);expect(await js(`!document.querySelector('.code-result')`),'stale worker message after reconverting')
+    await evaluate('[2,0,2]');const stored=await savedCode();await send('Page.reload');await sleep(800)
     expect(await savedCode()===stored&&same(await allStorage(),manualBaseline),'reload changed stored project/source')
     expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')&&!document.querySelector('.code-node[data-state="done"]')`),'transient result restored')
   })

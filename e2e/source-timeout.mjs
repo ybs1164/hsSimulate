@@ -40,10 +40,10 @@ try {
   await send('Emulation.setDeviceMetricsOverride', { width: 1600, height: 1000, deviceScaleFactor: 1, mobile: false })
   for (let i = 0; i < 80; i++) { try { await fetch(`http://127.0.0.1:${port}`); break } catch { await sleep(100) } }
   await send('Page.navigate', { url: `http://127.0.0.1:${port}` })
-  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-tab')`).catch(() => false)); i++) await sleep(100)
+  for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-input')`).catch(() => false)); i++) await sleep(100)
   await sleep(450)
 
-  await click('#code-tab'); await source('result :: Int\nresult = 6 * 7')
+  await source('result :: Int\nresult = 6 * 7')
   // Replace only the calculation Worker, never timers or the runner/UI. A real
   // worker reports liveness through a separate MessagePort, and finishes too late.
   await js(`(() => {
