@@ -865,10 +865,8 @@ dialog::backdrop{background:#211d3466}
 @media(max-width:680px){.play-body{grid-template-columns:1fr}.play-side{border-left:0;border-top:1px solid var(--line)}}
 .code-node{touch-action:none}
 .code-dragging,.code-dragging .code-node{cursor:grabbing}
-.code-type-note{font:11px 'DM Sans';color:var(--muted)}
 .code-type-fields{position:absolute;font:11px 'DM Mono';color:var(--muted);white-space:nowrap}
 .code-type-deriving{margin:0 16px 12px;font:11px 'DM Mono';color:var(--accent-ink)}
-.code-type-empty{margin:24px;font:12px 'DM Sans';color:var(--muted)}
 
 /* ----- Highlights in the editor (a layer under the textarea) ----- */
 .code-input-wrap{position:relative;background:var(--panel)}

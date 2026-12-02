@@ -96,7 +96,8 @@ export function renderTypeView(doc, show = () => {}) {
         const names = document.createElement('div')
         names.className = 'code-type-fields'
         names.textContent = `{ ${c.fields.map((f, k) => `${f.name} :: ${fields[k]}`).join(', ')} }`
-        Object.assign(names.style, { left: `${30 + block.width + 12}px`, top: `${y + 10}px` })
+        // Under the type strip, clear of the injection wire.
+        Object.assign(names.style, { left: '34px', top: `${y + PILL_H + 30}px` })
         canvas.append(names)
       }
       const x1 = 30 + block.width, y1 = y + PILL_H / 2, x2 = 400, y2 = outY + PILL_H / 2, dx = (x2 - x1) / 2
@@ -134,12 +135,6 @@ export function renderTypeView(doc, show = () => {}) {
     instances.textContent = c.instances.length ? `instance ${c.instances.map((i) => `${c.name} ${typeText(typeof i.head === 'string' ? { kind: 'con', name: i.head } : i.head)}`).join(' · ')}` : '인스턴스 없음'
     body.append(instances)
     out.push(body)
-  }
-  if (!out.length) {
-    const empty = document.createElement('p')
-    empty.className = 'code-type-empty'
-    empty.textContent = '이 코드에는 data·newtype·class 선언이 없습니다. 사이드바의 “타입 · 생성자”에서 + 로 추가하세요.'
-    out.push(empty)
   }
   return out
 }

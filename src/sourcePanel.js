@@ -696,8 +696,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     graphHeading.replaceChildren()
     const back = document.createElement('button'); back.type = 'button'; back.className = 'tool-button code-signature-action'; back.textContent = '← 함수 그래프'
     back.onclick = () => { typeView = false; render() }
-    const note = Object.assign(document.createElement('span'), { className: 'code-type-note', textContent: '타입은 생성자(곱)들의 합, 클래스는 메서드와 인스턴스예요. 고치려면 코드의 선언을 고치세요.' })
-    graphHeading.append(back, note)
+    graphHeading.append(back)
     if (renderedOwner === 'types' && renderedDoc === doc) return
     if (renderedOwner) viewPositions.set(unversioned(renderedOwner), [surface.scrollLeft, surface.scrollTop])
     renderedOwner = 'types'; renderedDoc = doc
