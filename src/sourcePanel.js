@@ -9,6 +9,7 @@ import { renderSourceBody } from './sourceGraphView.js'
 import { typeChainHtml } from './sourceTypeChain.js'
 import { createTextHistory } from './sourceUndo.js'
 import { openPlayPanel } from './sourcePlayPanel.js'
+import { declarationRange, renderTypeView } from './sourceTypeView.js'
 import { SOURCE_TEMPLATES } from './sourceTemplates.js'
 import { buildPlayerHtml, PLAYER_MODULES } from './exportHtml.js'
 import { elaborationData } from './typedEvaluator.js'
@@ -125,6 +126,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     return doc.functions.find(fn => fn.id === id) || { id, name: scopeName(doc, id), equations: [] }
   }
   let game = null // the play panel of a game main is playing
+  let typeView = false // the graph area shows the code's types and classes
   const clear = () => {
     generation++
     game?.close(); game = null
@@ -149,6 +151,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   // `← 코드`: back to the entry — its recorded root call if there is a run.
   function goBack() {
+    if (typeView) { typeView = false; render(); return }
     if (!model.document || model.stale) return
     const root = rootCall()
     if (history.length && root) { selectedCallId = root.callId; showCall(root); return }
@@ -486,8 +489,8 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   function renderCrumb() {
     const viewed = viewFunction()
-    crumbName.textContent = viewed ? `ƒ ${functionName(viewed)}` : '미변환'
-    crumbBack.hidden = atEntry()
+    crumbName.textContent = typeView ? '◎ 타입 · 클래스' : viewed ? `ƒ ${functionName(viewed)}` : '미변환'
+    crumbBack.hidden = !typeView && atEntry()
     const frame = history.calls.get(frameId)
     crumbCall.hidden = !frame
     crumbCall.textContent = frame ? `호출 #${frame.callId}` : ''
@@ -689,6 +692,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     },
     open(id) {
       if (model.stale) { toast('코드를 먼저 그래프로 변환하세요.'); return }
+      typeView = false
       clear(); model.selectFunction(id); render(); onShowGraph()
     },
     addFunction(name) {
@@ -702,6 +706,22 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     },
   })
   pane.append(library.root)
+  // Where the user dragged blocks, per function body: kept by the block's place
+  // in the body and its label, so it survives recompiling while the block does.
+  const LAYOUT_KEY = 'hs-simulate:code-layout:v1'
+  let blockPositions = {}
+  try { blockPositions = JSON.parse(localStorage.getItem(LAYOUT_KEY) || '{}') || {} } catch { /* layout is optional */ }
+  function blockLayout(bodyId) {
+    const body = unversioned(bodyId)
+    const key = node => `${node.id.split(':').pop()}|${node.label}`
+    return {
+      get: node => blockPositions[body]?.[key(node)] || null,
+      set(node, x, y) {
+        ;(blockPositions[body] ??= {})[key(node)] = { x, y }
+        try { localStorage.setItem(LAYOUT_KEY, JSON.stringify(blockPositions)) } catch { /* layout is optional */ }
+      },
+    }
+  }
   function bodyEditing(doc, bodyId) {
     const source = sourceOf(doc, bodyId)
     return {
@@ -791,7 +811,32 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     graphHeading.append(typeButton, paramButton)
   }
 
+  /** The types view: every data type and class of the code, as graphs. */
+  function renderTypes() {
+    const doc = model.document
+    graphHeading.replaceChildren()
+    const back = document.createElement('button'); back.type = 'button'; back.className = 'tool-button code-signature-action'; back.textContent = '← 함수 그래프'
+    back.onclick = () => { typeView = false; render() }
+    const note = Object.assign(document.createElement('span'), { className: 'code-type-note', textContent: '타입은 생성자(곱)들의 합, 클래스는 메서드와 인스턴스예요. 고치려면 코드의 선언을 고치세요.' })
+    graphHeading.append(back, note)
+    if (renderedOwner === 'types' && renderedDoc === doc) return
+    if (renderedOwner) viewPositions.set(unversioned(renderedOwner), [surface.scrollLeft, surface.scrollTop])
+    renderedOwner = 'types'; renderedDoc = doc
+    bodyViews = []
+    stats.replaceChildren()
+    graphSheet.replaceChildren(...(doc ? renderTypeView(doc, (kind, name, member) => {
+      const file = model.sourceFile()
+      const range = file && declarationRange(file.source, kind, name, member)
+      if (!range) return
+      selectedNode = null
+      previewDetails.open = true
+      highlight({ ...range, fileId: file.id, kind: kind === 'type' ? 'declaration' : kind })
+      renderSource(); renderInspector()
+    }) : []))
+    surface.scrollTo(0, 0)
+  }
   function renderGraph() {
+    if (typeView && model.document) return renderTypes()
     const viewed = viewFunction(), doc = model.document
     graphHeading.replaceChildren()
     graphHeading.hidden = false
@@ -811,6 +856,10 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       }
       graphHeading.append(card)
       signatureControls(card, viewed)
+      const types = document.createElement('button'); types.type = 'button'; types.className = 'tool-button code-signature-action'; types.textContent = '◎ 타입'
+      types.title = '이 코드의 모든 타입과 클래스를 그래프로'
+      types.onclick = () => { typeView = true; render() }
+      graphHeading.append(types)
       if (model.stale) {
         const stale = document.createElement('span')
         stale.className = 'code-stale-chip'
@@ -835,7 +884,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         previewDetails.open = true
         highlight({ ...pattern.span, kind: 'pattern', owner: bodyId })
         renderSource(); renderInspector(); renderPlayback()
-      }, openNode, model.stale ? null : bodyEditing(doc, id))
+      }, openNode, model.stale ? null : bodyEditing(doc, id), blockLayout(id))
       bodyViews.push(view)
       graphSheet.append(view.body)
     }

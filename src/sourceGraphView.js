@@ -67,7 +67,8 @@ function edgePath(x1, y1, x2, y2, slotIndex) {
  * `{ canFill(nodeId, index), connect(fromId, toId, index, copy), fill(toId, index, item), wrap(nodeId, item) }`
  * — `toId` is a node id or 'output'; `item` is what was dragged from the sidebar.
  */
-export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNode = () => {}, editing = null) {
+/** `layout` (optional): `{ get(node) → { x, y } | null, set(node, x, y) }` — where the user put blocks. */
+export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNode = () => {}, editing = null, layout = null) {
   const graph = doc.functionBodies[bodyId]
   const owner = scopeName(doc, bodyId)
   const equation = doc.nodes[bodyId].equationIndex
@@ -105,10 +106,11 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
   const isHole = id => Boolean(id && graph[id]?.hole)
   const shapes = new Map(items.map(node => {
     const typeText = node.resultType || node.typeLabel || node.annotation || '?'
-    return [node.id, { ...geometry(node, nodeKind(node, typeText)), typeText, x: node.x, y: node.y + OFFSET_Y }]
+    const at = layout?.get(node)
+    return [node.id, { ...geometry(node, nodeKind(node, typeText)), typeText, x: at?.x ?? node.x, y: (at?.y ?? node.y) + OFFSET_Y }]
   }))
-  const width = Math.max(300, ...items.map(node => node.x + Math.max(shapes.get(node.id).width, 190) + 30))
-  const height = Math.max(...items.map(node => node.y)) + OFFSET_Y + 90
+  let width = Math.max(300, ...items.map(node => shapes.get(node.id).x + Math.max(shapes.get(node.id).width, 190) + 30))
+  let height = Math.max(...items.map(node => shapes.get(node.id).y)) + 90
   const canvas = document.createElement('div')
   canvas.className = 'code-graph'
   canvas.style.width = `${width}px`
@@ -131,15 +133,17 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     sources.forEach((id, index) => {
       if (!id || isHole(id)) return
       const from = graph[id], start = shapes.get(id)
-      const x1 = start.x + start.width, y1 = start.y + PILL_H / 2
       const slot = to.mounted ? target.slotX(index) : null
-      const d = slot === null ? edgePath(x1, y1, target.x, target.y + PILL_H / 2, null)
-        : edgePath(x1, y1, target.x + slot, target.y + PILL_H / 2, index)
-      const element = svgElement('path', { d, class: 'code-edge' })
+      const route = () => {
+        const x1 = start.x + start.width, y1 = start.y + PILL_H / 2
+        return slot === null ? edgePath(x1, y1, target.x, target.y + PILL_H / 2, null)
+          : edgePath(x1, y1, target.x + slot, target.y + PILL_H / 2, index)
+      }
+      const element = svgElement('path', { d: route(), class: 'code-edge' })
       const label = svgElement('title', {})
       label.textContent = `${from.label} → ${to.label}`
       element.append(label)
-      edges.push({ element, from, to, index })
+      edges.push({ element, from, to, index, route })
       svg.append(element)
     })
   }
@@ -202,7 +206,8 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     value.hidden = true
     strip.append(value)
     const select = () => selectNode(bodyId, node, key)
-    group.addEventListener('click', select)
+    group.addEventListener('click', event => { if (group.dataset.dragged) { delete group.dataset.dragged; event.stopPropagation(); return } select() })
+    if (layout) group.addEventListener('pointerdown', event => dragNode(event, node, group, strip))
     group.addEventListener('dblclick', () => openNode(bodyId, node))
     group.addEventListener('keydown', event => {
       if (event.key !== 'Enter' && event.key !== ' ') return
@@ -211,6 +216,39 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNod
     })
     cards.push({ group, node, value, functional: shape.kind === 'function' })
     canvas.append(group, strip)
+  }
+  // Dragging a block moves it (the code doesn't change): its wires follow.
+  function dragNode(event, node, group, strip) {
+    if (event.button !== 0 || event.target.closest('.code-node-port')) return
+    const shape = shapes.get(node.id)
+    const rect = canvas.getBoundingClientRect(), scale = rect.width / canvas.offsetWidth || 1
+    const start = { x: event.clientX, y: event.clientY, left: shape.x, top: shape.y }
+    let moved = false
+    const move = e => {
+      const dx = (e.clientX - start.x) / scale, dy = (e.clientY - start.y) / scale
+      if (!moved && Math.hypot(dx, dy) < 4) return
+      moved = true
+      shape.x = Math.max(0, Math.round(start.left + dx)); shape.y = Math.max(OFFSET_Y, Math.round(start.top + dy))
+      group.style.left = `${shape.x}px`
+      group.style.top = `${shape.y + (shape.kind === 'ref' ? (PILL_H - REF_H) / 2 : 0)}px`
+      strip.style.left = `${shape.x + 4}px`
+      strip.style.top = `${shape.y + PILL_H + 6}px`
+      for (const edge of edges) if (edge.from === node || edge.to === node) edge.element.setAttribute('d', edge.route())
+      width = Math.max(width, shape.x + Math.max(shape.width, 190) + 30); height = Math.max(height, shape.y + 90)
+      canvas.style.width = `${width}px`; canvas.style.height = `${height}px`
+      svg.setAttribute('width', width); svg.setAttribute('height', height); svg.setAttribute('viewBox', `0 0 ${width} ${height}`)
+    }
+    const up = () => {
+      window.removeEventListener('pointermove', move)
+      window.removeEventListener('pointerup', up)
+      canvas.classList.remove('code-dragging')
+      if (!moved) return
+      group.dataset.dragged = 'true'
+      layout.set(node, shape.x, shape.y - OFFSET_Y)
+    }
+    canvas.classList.add('code-dragging')
+    window.addEventListener('pointermove', move)
+    window.addEventListener('pointerup', up)
   }
   body.append(canvas)
   if (editing) enableEditing(canvas, svg, shapes, graph, editing)
