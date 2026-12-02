@@ -13,6 +13,7 @@ import { withDynamicClasses, withDynamicInstances } from './prelude.js'
 import { serializeSourceValue } from './sourceValue.js'
 import { createSourceTrace } from './sourceTrace.js'
 import { validateSourceFiles } from './sourceFiles.js'
+import { createSourceGame } from './sourceGame.js'
 
 // Recursion depth is not limited: thunks nested `stackSwitch` deep continue on
 // a fresh JS stack (evaluator.js). `depth`/`demandDepth` bound one such stack
@@ -125,7 +126,12 @@ export function evaluateSource(document, functionId, limits = SOURCE_LIMITS, opt
       if (!io) { history.record({kind:'finish', functionId}); return { value: performed, events: trace.events, allEvents: events, debug:history.finish() } }
       totalActions += performed.actions || 0
       if (performed.status === 'waiting') {
-        if (performed.effect !== 'getLine') throw errorAt('support', 'play는 코드 분석 실행에서 지원하지 않습니다.', document.locations[functionId])
+        // play: the game runs from here on (sourceGame.js); main's run so far is the trace.
+        if (performed.effect === 'play') {
+          history.record({kind:'finish', functionId})
+          const game = createSourceGame(ev, performed.program, document, run => sourceEnvironment(document, run))
+          return { value: { kind: 'source-io', output, actions: totalActions }, output, game, events: trace.events, allEvents: events, debug: history.finish() }
+        }
         const resume = (line) => settle(() => performed.resume(String(line ?? ''), { onNode, onEffect, maxActions: limits.actions }))
         if (queued.length) { const line = queued.shift(); output += `${line}\n`; return resume(line) }
         return { waiting: 'getLine', output, resume: (line) => { output += `${line}\n`; return resume(line) }, events: trace.events, allEvents: events, debug: history.snapshot?.() }

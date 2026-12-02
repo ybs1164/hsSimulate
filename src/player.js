@@ -92,7 +92,9 @@ body{margin:0;font-family:ui-monospace,'DM Mono',monospace;background:#f8f7fc;co
 export function startPlayer(data, root, { storage = globalThis.localStorage, now = () => Date.now() } = {}) {
   // `elaboration`: which instance each call means (user classes), worked out by the editor's type pass.
   const elaboration = data.elaboration ? elaborationIndex(data.elaboration, data.definitions, data.functionBodies) : null
-  const ev = createEvaluator({ nodes: data.definitions, functionBodies: data.functionBodies, types: data.types, elaboration: () => elaboration })
+  // A game written in Haskell (the code panel) runs with the code's own number semantics.
+  const source = data.source ? { sourceEvaluation: true, integerDivision: exactDivision } : {}
+  const ev = createEvaluator({ nodes: data.definitions, functionBodies: data.functionBodies, types: data.types, elaboration: () => elaboration, ...source })
   const value = ev.run(data.definitions, data.entry)
   if (isProgram(value)) return playProgram(ev, value, data, root, { storage, now }) // an older export: the entry is the Program
   if (value?.type !== 'IO') throw new EvalError('The exported entry point is neither IO () nor a Program')
@@ -143,11 +145,19 @@ function performMain(ev, data, root, options) {
   }
 }
 
+/** Haskell's div/mod (rounding down) on exact integers. */
+function exactDivision(a, b, remainder) {
+  const x = BigInt(a), y = BigInt(b)
+  let q = x / y
+  if (x % y !== 0n && (x < 0n) !== (y < 0n)) q--
+  return Number(remainder ? x - y * q : q)
+}
+
 /** Play `program` inside `root` (gloss's play), its state saved and time away applied. */
 function playProgram(ev, program, data, root, { storage, now }) {
   if (!isProgram(program)) throw new EvalError('play needs a Program')
   const game = createGame(ev, program, { exactTime: data.exactTime })
-  const key = `hs-simulate:player:${data.title}`
+  const key = `hs-simulate:player:${data.saveKey || data.title}`
   let note = ''
   try {
     const saved = JSON.parse(storage?.getItem(key) || 'null')

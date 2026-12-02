@@ -63,8 +63,8 @@ function openContext(source, at) {
   return left && right
 }
 
-const SYMBOL_END = /[!#$%&*+./<=>?@\^|~:`-]$/
-const SYMBOL_START = /^[!#$%&*+./<=>?@\^|~:`-]/
+const SYMBOL_END = /[!#$%&*+./<=>?@\\^|~:`-]$/
+const SYMBOL_START = /^[!#$%&*+./<=>?@\\^|~:`-]/
 /** Whether range `at` stands next to an infix operator (an operand). */
 function operandContext(source, at) {
   const before = source.slice(0, at.start).replace(/\s+$/, ''), after = source.slice(at.end).replace(/^\s+/, '')

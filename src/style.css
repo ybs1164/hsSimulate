@@ -85,7 +85,7 @@ body{margin:0;min-width:1040px;min-width:0!important}
 #code-source-preview{margin:6px 0 0;position:relative;max-height:190px;min-height:60px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;border-radius:8px;font:11px/1.8 'DM Mono';background:var(--bg)}
 #code-source-preview mark{background:#ffe391;color:#211d34;border-radius:3px}
 .code-source-related{background:#eae1ff;color:#34236a;border-bottom:1px solid #7257ba;border-radius:2px}
-.code-mode .canvas-wrap > :not(.code-surface):not(.code-zoom){display:none!important}
+.code-mode .canvas-wrap > :not(.code-surface):not(.code-zoom):not(#play-panel){display:none!important}
 .code-mode #inspector-content,.code-mode .breadcrumbs > :not(.code-crumb),.code-mode .canvas-footer > :not(.code-runtime-status):not(.code-graph-stats){display:none}
 .code-mode .breadcrumbs{min-width:0;flex-shrink:1}
 /* `← 코드 / ƒ score · 호출 #3`, the manual graph's breadcrumb. */
@@ -872,3 +872,12 @@ dialog::backdrop{background:#211d3466}
 .code-library-add button{padding:4px 10px;border:1px solid var(--line);border-radius:8px}
 .code-library .library-item{padding:6px 6px;margin-bottom:1px;gap:9px}
 .code-library .lib-icon{width:24px;height:24px;font-size:11px}
+
+/* ----- A game the code plays ----- */
+.play-body{flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 240px}
+.play-side{border-left:1px solid var(--line);background:var(--panel);padding:16px;overflow:auto;display:flex;flex-direction:column;gap:6px}
+.play-side label{font:600 10px 'DM Mono';letter-spacing:.6px;color:var(--muted)}
+.play-model{margin:0 0 10px;font:11px/1.5 'DM Mono';white-space:pre-wrap;overflow-wrap:anywhere;color:var(--ink)}
+.play-error{margin:0;font:11px/1.5 'DM Mono';color:#b42335}
+.w-error{font:12px 'DM Mono';color:#b42335}
+@media(max-width:680px){.play-body{grid-template-columns:1fr}.play-side{border-left:0;border-top:1px solid var(--line)}}

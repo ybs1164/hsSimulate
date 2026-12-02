@@ -1488,7 +1488,7 @@ export function createEvaluator(registry) {
       if (!env.args) throw new EvalError(`Parameter ${node.label} only has a value inside a call`)
       const index = Object.values(graph).filter((n) => n.type === 'parameter').findIndex((n) => n.id === id)
       const arg = env.args[index]
-      if (!arg) throw new EvalError(`Parameter ${node.label} has no argument`)
+      if (arg === undefined || arg === null) throw new EvalError(`Parameter ${node.label} has no argument`)
       return force(arg)
     }
     if (node.type === 'output') {

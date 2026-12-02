@@ -85,6 +85,14 @@ const MODULES = {
   'System.IO': { hFlush: 'hFlushIO', stdout: 'stdoutH', stderr: 'stderrH', stdin: 'stdinH', hSetBuffering: 'hSetBufferingIO', hPutStrLn: 'hPutStrLnIO', hPutStr: 'hPutStrIO', hGetLine: 'hGetLineIO', hSetEcho: 'hSetEchoIO', putStr: 'putStr', putStrLn: 'putStrLn', getLine: 'getLine', print: 'print', isEOF: 'isEOFIO' },
   'Text.Read': { readMaybe: 'readMaybeV', read: 'readV' },
   'System.Random': { randomRIO: 'randomRIO', mkStdGen: 'mkStdGen', randomR: 'randomRInt' },
+  // The app's game library (runtime.js): gloss's `play` with an Elm-style view.
+  Game: {
+    play: 'play', program: 'program', withStepsPerSecond: 'setStepsPerSecond', withMaxOffline: 'setMaxOffline', withSubscriptions: 'setSubscriptions',
+    every: 'every', onKey: 'onKey',
+    text: 'wText', button: 'wButton', column: 'wColumn', row: 'wRow', progress: 'wProgress', heading: 'wHeading', spacer: 'wSpacer', withColor: 'wColor', drawing: 'wDrawing',
+    circle: 'pCircle', circleSolid: 'pCircleSolid', rectangleSolid: 'pRectangleSolid', translate: 'pTranslate', color: 'pColor',
+    rgb: 'rgb', red: 'red', green: 'green', blue: 'blue', yellow: 'yellow', black: 'black', white: 'white', showCompact: 'showCompact',
+  },
   'Data.IORef': {},
   'Data.Bits': {},
   'Numeric': { showFFloat: 'showFFloat' },
@@ -125,7 +133,7 @@ export function moduleExports(name) {
 }
 
 /** Type names each module brings into scope (beyond the Prelude's). */
-export const MODULE_TYPES = { 'System.IO': ['Handle', 'BufferMode'], 'System.Random': ['StdGen'] }
+export const MODULE_TYPES = { 'System.IO': ['Handle', 'BufferMode'], 'System.Random': ['StdGen'], Game: ['Program', 'Widget', 'Sub', 'Picture', 'Color'] }
 
 // Prelude functions written in Haskell: compiled with the program, but only
 // those it uses (and what they use). Their names are the export names above.

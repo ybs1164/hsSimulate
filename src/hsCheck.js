@@ -56,7 +56,7 @@ const IGNORED_METHODS = { Monad: ['return', '>>'], Applicative: ['*>'], Functor:
 // type by that name (`data Color = …`); it's kept as `Color'` inside and shown as written.
 const INTERNAL_TYPES = new Set(['Color', 'Picture', 'Widget', 'Sub', 'Program', 'Sum', 'Product', 'Min', 'Max', 'First', 'Last', 'Any', 'All', 'Endo', 'State', 'StdGen', 'Handle', 'BufferMode', 'Natural'])
 const renamedTypes = new Set()
-const TYPE_NAMES = new Set(['Int', 'Integer', 'Word', 'Natural', 'Float', 'Double', 'Rational', 'Bool', 'Char', 'Ordering', 'IO', 'Maybe', 'Either', 'StdGen', 'Handle', 'BufferMode'])
+const TYPE_NAMES = new Set(['Int', 'Integer', 'Word', 'Natural', 'Float', 'Double', 'Rational', 'Bool', 'Char', 'Ordering', 'IO', 'Maybe', 'Either', 'StdGen', 'Handle', 'BufferMode', 'Color', 'Picture', 'Widget', 'Sub', 'Program'])
 
 // ---- Pretty types (Haskell syntax, Haskell class names) ----------------------
 export function namer() {

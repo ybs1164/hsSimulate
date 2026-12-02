@@ -8,8 +8,12 @@ import { addArgumentOrigin, addTraceInspector } from './sourceDebuggerPanel.js'
 import { renderSourceBody } from './sourceGraphView.js'
 import { typeChainHtml } from './sourceTypeChain.js'
 import { createTextHistory } from './sourceUndo.js'
+import { openPlayPanel } from './sourcePlayPanel.js'
+import { SOURCE_TEMPLATES } from './sourceTemplates.js'
+import { buildPlayerHtml, PLAYER_MODULES } from './exportHtml.js'
+import { elaborationData } from './typedEvaluator.js'
 import { createLibrary, DECLARATION_TEMPLATES } from './sourceLibrary.js'
-import { compileSource, compileSourceFiles } from './sourceGraph.js'
+import { compileSource, compileSourceFiles, sourceEnvironment } from './sourceGraph.js'
 import { EditError, addDefinition, addParameter, connect as connectNodes, deleteNode, fillSlot, isApplication, literalKind, literalText, nodeText, replaceNode, setSignature, slotRange, wrapNode, editableNode } from './sourceEdit.js'
 import { scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
@@ -120,14 +124,15 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     if (!doc?.functionBodies[id]) return null
     return doc.functions.find(fn => fn.id === id) || { id, name: scopeName(doc, id), equations: [] }
   }
+  let game = null // the play panel of a game main is playing
   const clear = () => {
     generation++
+    game?.close(); game = null
     runner.cancel()
     calculating = false
     stdin = null
     history.load([])
     selectedNode = frameId = selectedCallId = graphOwner = step = null
-    viewPositions.clear()
   }
   stopButton.onclick = () => {
     clear()
@@ -386,7 +391,20 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   menu.innerHTML = `<button type="button" class="tool-button" id="code-new" title="빈 main으로 시작 (실행 취소 가능)">✦ <span>새 코드</span></button>
     <button type="button" class="tool-button" id="code-save" title="지금 코드를 .hs 파일로 내려받기">⤓ <span>코드 저장 (.hs)</span></button>
     <button type="button" class="tool-button" id="code-open" title=".hs 파일을 편집기로 불러오기 (실행 취소 가능)">⤒ <span>코드 열기 (.hs)</span></button>
-    <input type="file" id="code-open-input" accept=".hs" hidden>`
+    <input type="file" id="code-open-input" accept=".hs" hidden>
+    <select class="tool-select" id="code-template" title="템플릿에서 시작 (실행 취소 가능)"><option value="">✦ 템플릿…</option></select>
+    <button type="button" class="tool-button" id="code-export-game" title="main이 play하는 게임을 독립 HTML 파일 하나로 내려받기">⬇ <span>게임 내보내기 (.html)</span></button>`
+  const templateSelect = menu.querySelector('#code-template')
+  templateSelect.append(...SOURCE_TEMPLATES.map(t => new Option(t.title, t.id)))
+  templateSelect.onchange = () => {
+    const template = SOURCE_TEMPLATES.find(t => t.id === templateSelect.value)
+    templateSelect.value = ''
+    if (!template) return
+    chooseSource(pasted)
+    applySource(template.source)
+    onShowGraph()
+  }
+  menu.querySelector('#code-export-game').onclick = exportGame
   menu.querySelector('#code-new').onclick = () => { chooseSource(pasted); applySource(NEW_SOURCE) }
   menu.querySelector('#code-save').onclick = () => {
     const name = model.files ? (model.files.find(file => file.id === model.fileId)?.name || 'Main.hs') : 'Main.hs'
@@ -843,6 +861,31 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     const final = history.position === history.length ? model.result : null
     summary.textContent = stdin ? '입력 대기 중 (getLine) · 오른쪽 입력 칸에 한 줄을 입력하세요' : calculating ? 'Graph JS 평가 중 · 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : final?.error ? `Graph JS 오류: ${final.error.message}${clipped}` : final ? `Graph JS 결과: ${show(final.value)}${sourceValueTruncated(final.value)?' · 표시 일부 생략':''}${clipped}${valuesClipped}` : 'Graph JS'
   }
+  // The player's modules' source text, bundled into an exported game (Vite inlines these).
+  const playerSources = Object.fromEntries(Object.entries(import.meta.glob(['./typeSystem.js', './classEnv.js', './dataTypes.js', './literals.js', './classMethods.js', './matchGraph.js', './ioRuntime.js', './sourcePrimitives.js', './evaluator.js', './runtime.js', './player.js'], { query: '?raw', import: 'default', eager: true })).map(([path, code]) => [path.slice(2, -3), code]))
+  /** Download the game main plays as one HTML file (exportHtml.js, player.js). */
+  function exportGame() {
+    const fn = current(), doc = model.document
+    if (model.stale || !fn || fn.name !== 'main' || !fn.signature.startsWith('IO ')) { toast('main :: IO ()가 play하는 게임을 변환한 뒤 내보내세요.'); return }
+    if (!/\bplay\b/.test(model.draft)) { toast('main이 play (program …)로 게임을 실행해야 내보낼 수 있어요.'); return }
+    let html
+    try {
+      const registry = { ...doc, types: doc.types || {}, classes: doc.classes || {}, instances: doc.instances || {} }
+      const elaboration = sourceEnvironment(doc, () => elaborationData(registry, { [fn.id]: doc.nodes[fn.id] }))
+      const heading = model.draft.match(/\bheading\s+"([^"\\]{1,60})"/)?.[1]
+      const title = heading || 'hs-simulate game'
+      // Each program keeps its own save in the player (a hash of its code).
+      const saveKey = `code-${[...model.draft].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7).toString(36)}`
+      const data = { title, saveKey, definitions: doc.nodes, functionBodies: doc.functionBodies, types: doc.types || {}, entry: fn.id, exactTime: false, elaboration, source: true }
+      html = buildPlayerHtml(data, Object.fromEntries(PLAYER_MODULES.map(name => [name, playerSources[name]])))
+    } catch (error) { toast(`내보내지 못했습니다 — ${error.message}`); return }
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([html], { type: 'text/html' }))
+    link.download = `${(html.match(/<title>([^<]*)<\/title>/)?.[1] || 'game').replace(/[^\w가-힣-]+/g, '-').replace(/^-|-$/g, '') || 'game'}.html`
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+    toast(`${link.download}을(를) 내려받았어요 — 아무 브라우저에서 열어 플레이하세요.`)
+  }
   async function evaluate() {
     if (model.stale || !current() || current().arity) return
     clear()
@@ -855,6 +898,8 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     if (model.highlight) highlight(model.highlight)
     history.load(result?.debug?.steps || [])
     render()
+    // main played a game: it runs in the play panel over the graph until closed.
+    if (result?.game) game = openPlayPanel(document.querySelector('#play-panel'), result.game, result.play, { title: functionName(current()), onClose() { game = null } })
     if (result?.error) {
       if (history.length) {
         history.seek(history.length)

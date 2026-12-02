@@ -18,6 +18,11 @@ import { listDynamicInstances, withDynamicClasses, withDynamicInstances } from '
  * through a probe call to each.
  */
 export function elaborate(registry, graph = null) {
+  return elaborationData(registry, graph, true)
+}
+
+/** The elaboration as data (what an exported game carries), or its index (`indexed`). */
+export function elaborationData(registry, graph = null, indexed = false) {
   const { nodes, functionBodies = {}, types = {} } = registry
   const resolved = registry.resolvedClasses ?? declareClasses(registry.classes || {}, types, [], registry.instances || {})
   const env = classEnvironment(resolved)
@@ -44,7 +49,8 @@ export function elaborate(registry, graph = null) {
       }
     }
     const instances = instanceEvidence(resolved, (fnId) => pass.schemes.get(fnId))
-    return elaborationIndex({ ...pass.elaboration, instances }, main, functionBodies)
+    const data = { ...pass.elaboration, instances }
+    return indexed ? elaborationIndex(data, main, functionBodies) : data
   })
   return resolved.length ? withDynamicClasses(env.classes, run) : run()
 }
