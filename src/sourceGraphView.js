@@ -1,5 +1,12 @@
-import { recordedBranch, scopeName, scopeTone, sourceBinding, sourceBindingIncludes } from './sourceScope.js'
+import { recordedBranch, scopeName, sourceBinding, sourceBindingIncludes } from './sourceScope.js'
+import { parseTypeText, typeChainHtml } from './sourceTypeChain.js'
 
+// The read-only code graph speaks the manual graph's visual language: a call
+// is a pill with its name and one slot per argument, a value leaves from the
+// port on its right end, a parameter / literal / Output is the same pill with
+// the sidebar's glyph, a reference is a small `↪ x` chip, and the type sits
+// under each node as the chevron chain. State is a border and a value chip
+// (평가 중 · = 값 · 오류), never a fill colour.
 const svgNS = 'http://www.w3.org/2000/svg'
 function svgElement(name, attrs) {
   const element = document.createElementNS(svgNS, name)
@@ -7,22 +14,71 @@ function svgElement(name, attrs) {
   return element
 }
 
-export function renderSourceBody(doc, bodyId, selectNode, selectPattern) {
+const OFFSET_Y = 12       // room above the first row for wires that enter a slot from above
+const PILL_H = 36
+const NAME_X = 38         // border + padding + glyph + gap
+const CHAR_W = 7.8        // DM Mono 13px
+const SLOT_STRIDE = 20    // a 12px slot and an 8px gap
+const SLOT_LEAD = 10      // name → first slot
+const PAD_R = 14
+const MAX_W = 176         // columns are 200px apart
+const REF_H = 28, REF_CHAR_W = 7.2
+const VALUE_MAX = 28
+
+const GLYPHS = { call: 'ƒ', function: 'λ', parameter: 'x', number: '#', text: 'Aa', output: '→' }
+const KIND_NAMES = { call: '호출', function: '함수 값', parameter: '매개변수', ref: '참조', number: '리터럴', text: '리터럴', output: 'Output' }
+
+function nodeKind(node, typeText) {
+  if (node.type === 'function') return parseTypeText(typeText)?.type.kind === 'fun' ? 'function' : 'call'
+  if (node.type === 'literal') return 'text'
+  return node.type
+}
+
+function geometry(node, kind) {
+  if (kind === 'ref') {
+    const width = Math.min(120, Math.round(28 + (2 + node.label.length) * REF_CHAR_W))
+    return { kind, width, slots: [] }
+  }
+  const slots = kind === 'call' || kind === 'function' ? node.mounted || [] : []
+  const room = slots.length ? Math.max(4 * CHAR_W, MAX_W - NAME_X - PAD_R - SLOT_LEAD - slots.length * SLOT_STRIDE + 8) : MAX_W - NAME_X - PAD_R
+  const nameWidth = Math.ceil(Math.min(room, Math.max(1, node.label.length) * CHAR_W))
+  const slotStart = NAME_X + nameWidth + SLOT_LEAD
+  const width = slots.length ? slotStart + slots.length * SLOT_STRIDE - 8 + PAD_R : NAME_X + nameWidth + PAD_R
+  return { kind, width: Math.max(width, kind === 'output' ? 100 : 64), nameWidth, slots, slotX: index => slotStart + index * SLOT_STRIDE + 6 }
+}
+
+// Into a port on a node's left end: one S-curve. Into a slot inside a pill:
+// the manual graph's route (main.js' drawConnections) — down to a lane under
+// the node, along it, and up into the slot — so no wire runs over a name.
+function edgePath(x1, y1, x2, y2, slotIndex) {
+  if (slotIndex === null) {
+    const dx = Math.max(24, (x2 - x1) / 2)
+    return `M${x1},${y1} C${x1 + dx},${y1} ${x2 - dx},${y2} ${x2},${y2}`
+  }
+  const below = y2 + 50 + 5 * slotIndex, g = 30
+  if (x1 + 2 * g <= x2 - g) {
+    return `M${x1},${y1} C${x1 + g},${y1} ${x1 + g},${below} ${x1 + 2 * g},${below} L${x2 - g},${below} Q${x2},${below} ${x2},${y2}`
+  }
+  return `M${x1},${y1} C${x1 + 60},${y1} ${x2},${Math.max(below, y1)} ${x2},${y2}`
+}
+
+export function renderSourceBody(doc, bodyId, selectNode, selectPattern, openNode = () => {}) {
   const graph = doc.functionBodies[bodyId]
   const owner = scopeName(doc, bodyId)
   const equation = doc.nodes[bodyId].equationIndex
   const body = document.createElement('section')
   body.className = 'code-scope'
   body.dataset.codeBody = bodyId
-  body.dataset.scopeTone = scopeTone(doc, bodyId)
   const title = document.createElement('h3')
   title.className = 'code-scope-title'
+  const glyph = document.createElement('span')
+  glyph.className = 'code-node-glyph'
+  glyph.dataset.kind = 'call'
+  glyph.textContent = 'ƒ'
+  glyph.setAttribute('aria-hidden', 'true')
   const name = document.createElement('span')
   name.textContent = owner
-  const badge = document.createElement('span')
-  badge.className = 'code-call-badge'
-  badge.hidden = true
-  title.append(name, badge)
+  title.append(glyph, name)
   body.append(title)
   if (equation !== undefined) {
     const fn = doc.functions.find(fn => fn.id === doc.nodes[bodyId].sourceOwner)
@@ -40,28 +96,39 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern) {
   }
 
   const items = Object.values(graph)
-  const width = Math.max(500, Math.max(...items.map(node => node.x)) + 185)
-  const height = Math.max(...items.map(node => node.y)) + 100
-  const svg = svgElement('svg', { width, height, viewBox: `0 0 ${width} ${height}`, 'aria-label': `${owner} 함수 그래프` })
+  const shapes = new Map(items.map(node => {
+    const typeText = node.resultType || node.typeLabel || node.annotation || '?'
+    return [node.id, { ...geometry(node, nodeKind(node, typeText)), typeText, x: node.x, y: node.y + OFFSET_Y }]
+  }))
+  const width = Math.max(300, ...items.map(node => node.x + Math.max(shapes.get(node.id).width, 190) + 30))
+  const height = Math.max(...items.map(node => node.y)) + OFFSET_Y + 90
+  const canvas = document.createElement('div')
+  canvas.className = 'code-graph'
+  canvas.style.width = `${width}px`
+  canvas.style.height = `${height}px`
+  canvas.setAttribute('role', 'group')
+  canvas.setAttribute('aria-label', `${owner} 함수 그래프`)
+  const svg = svgElement('svg', { width, height, viewBox: `0 0 ${width} ${height}`, 'aria-hidden': 'true', class: 'code-edges' })
   const markerId = `${bodyId}:flow-arrow`
   const marker = svgElement('marker', { id: markerId, viewBox: '0 0 8 8', refX: 7, refY: 4, markerWidth: 4, markerHeight: 4, orient: 'auto' })
   marker.append(svgElement('path', { d: 'M0,0 L8,4 L0,8 Z', fill: 'context-stroke' }))
   const defs = svgElement('defs', {})
-  const clipId = `${bodyId}:card-type-clip`
-  const clip = svgElement('clipPath', { id: clipId })
-  clip.append(svgElement('rect', { x: 12, y: 32, width: 126, height: 17 }))
-  defs.append(marker, clip)
+  defs.append(marker)
   svg.append(defs)
+  canvas.append(svg)
+
   const edges = [], cards = []
   for (const to of items) {
+    const target = shapes.get(to.id)
     const sources = to.mounted || (to.target ? [to.target] : to.source ? [to.source] : [])
     sources.forEach((id, index) => {
       if (!id) return
-      const from = graph[id], y = to.y + 20 + index * 12
-      const element = svgElement('path', {
-        d: `M${from.x + 150},${from.y + 26} C${from.x + 180},${from.y + 26} ${to.x - 25},${y} ${to.x},${y}`,
-        class: 'code-edge',
-      })
+      const from = graph[id], start = shapes.get(id)
+      const x1 = start.x + start.width, y1 = start.y + PILL_H / 2
+      const slot = to.mounted ? target.slotX(index) : null
+      const d = slot === null ? edgePath(x1, y1, target.x, target.y + PILL_H / 2, null)
+        : edgePath(x1, y1, target.x + slot, target.y + PILL_H / 2, index)
+      const element = svgElement('path', { d, class: 'code-edge' })
       const label = svgElement('title', {})
       label.textContent = `${from.label} → ${to.label}`
       element.append(label)
@@ -69,54 +136,75 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern) {
       svg.append(element)
     })
   }
+
   for (const node of items) {
+    const shape = shapes.get(node.id)
     const key = node.id === 'output' && equation !== undefined ? `${bodyId}:output` : node.id
     const binding = sourceBinding(doc, bodyId, node.id)
     const role = binding ? (node.type === 'ref' ? '참조' : node.sourceCapture ? '캡처' : '선언') : ''
-    const group = svgElement('g', {
-      transform: `translate(${node.x},${node.y})`, class: 'code-node', tabindex: '0', role: 'button',
-      'data-code-node': key, 'aria-pressed': 'false',
-      'aria-label': `${owner} · ${node.label}${role ? ' · ' + role : ''} · 원문 위치`,
-    })
+    const description = `${KIND_NAMES[shape.kind] || node.type} · ${shape.typeText}`
+    const group = document.createElement('div')
+    group.className = 'code-node'
+    group.dataset.kind = shape.kind
+    group.dataset.codeNode = key
+    if (role) group.dataset.bindingRole = role
     if (binding) group.dataset.codeBinding = binding.declaration.id
-    group.append(svgElement('rect', { width: 150, height: 56, rx: 12, class: 'code-node-card' }))
-    const label = svgElement('text', { x: 12, y: 24 })
-    const limit = role ? 12 : 18
-    label.textContent = node.label.length > limit ? node.label.slice(0, limit - 1) + '…' : node.label
-    const type = svgElement('text', { x: 12, y: 43, class: 'code-node-type', 'clip-path': `url(#${clipId})` })
-    const typeText = node.resultType || node.typeLabel || node.annotation || '?'
-    const kind = node.type === 'function' ? (typeText.includes('->') ? '함수 값' : '호출') : node.type
-    const description = `${kind} · ${typeText}`
-    type.textContent = description.length > 23 ? description.slice(0, 21) + '…' : description
-    const tooltip = svgElement('title', {})
-    tooltip.textContent = `${owner} · ${node.label} · ${description}`
+    Object.assign(group.style, { left: `${shape.x}px`, top: `${shape.y + (shape.kind === 'ref' ? (PILL_H - REF_H) / 2 : 0)}px`, width: `${shape.width}px` })
+    group.tabIndex = 0
+    group.setAttribute('role', 'button')
+    group.setAttribute('aria-pressed', 'false')
+    group.setAttribute('aria-label', `${owner} · ${node.label}${role ? ' · ' + role : ''} · 원문 위치`)
     group.setAttribute('aria-description', description)
-    const status = svgElement('text', { x: 0, y: -12, class: 'code-node-state' })
-    group.append(label, type, tooltip, status)
-    if (role) {
-      const badge = svgElement('text', { x: 137, y: 23, 'text-anchor': 'end', class: 'code-binding-role' })
-      badge.textContent = role
-      group.append(badge)
+    group.title = `${owner} · ${node.label} · ${description}`
+    const nameText = document.createElement('span')
+    nameText.className = 'code-node-name'
+    nameText.textContent = shape.kind === 'ref' ? `↪ ${node.label}` : node.label
+    if (shape.kind === 'ref') group.append(nameText)
+    else {
+      const mark = document.createElement('span')
+      mark.className = 'code-node-glyph'
+      mark.dataset.kind = shape.kind
+      mark.textContent = GLYPHS[shape.kind] || '•'
+      mark.setAttribute('aria-hidden', 'true')
+      nameText.style.width = `${shape.nameWidth}px`
+      group.append(mark, nameText)
+      shape.slots.forEach((source, index) => {
+        const slot = document.createElement('span')
+        slot.className = 'code-node-slot'
+        slot.dataset.slot = index
+        if (!source) slot.dataset.open = 'true'
+        slot.style.left = `${shape.slotX(index) - 8}px` // inside the 2px border: its centre is on the wire's end
+        group.append(slot)
+      })
     }
-    group.append(svgElement('rect', { x: -4, y: -4, width: 158, height: 64, rx: 15, class: 'code-binding-outline' }))
-    group.append(svgElement('rect', { x: -8, y: -8, width: 166, height: 72, rx: 18, class: 'code-step-outline' }))
-    group.append(svgElement('rect', { x: -12, y: -12, width: 174, height: 80, rx: 21, class: 'code-focus-outline' }))
+    const port = document.createElement('span')
+    port.className = shape.kind === 'output' ? 'code-node-inport' : 'code-node-port'
+    group.append(port)
+    const strip = document.createElement('div')
+    strip.className = 'code-node-strip'
+    Object.assign(strip.style, { left: `${shape.x + 4}px`, top: `${shape.y + PILL_H + 6}px` })
+    if (shape.kind !== 'ref') strip.innerHTML = typeChainHtml(shape.typeText)
+    const value = document.createElement('span')
+    value.className = 'code-node-value'
+    value.hidden = true
+    strip.append(value)
     const select = () => selectNode(bodyId, node, key)
     group.addEventListener('click', select)
+    group.addEventListener('dblclick', () => openNode(bodyId, node))
     group.addEventListener('keydown', event => {
       if (event.key !== 'Enter' && event.key !== ' ') return
       event.preventDefault()
       select()
     })
-    cards.push({ group, node, status })
-    svg.append(group)
+    cards.push({ group, node, value, functional: shape.kind === 'function' })
+    canvas.append(group, strip)
   }
-  body.append(svg)
+  body.append(canvas)
   return {
     body,
-    update(history, callId, selection, step) {
-      badge.hidden = callId == null
-      badge.textContent = callId == null ? '' : `호출 #${callId}`
+    stats: { nodes: items.length, edges: edges.length },
+    update(history, callId, selection, step, describe) {
+      body.dataset.callId = callId ?? ''
       const binding = selection?.binding
       const inScope = binding?.bodyId === bodyId && binding.callId === (callId ?? null)
       for (const { element, from, to, index } of edges) {
@@ -127,10 +215,10 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern) {
         const branch = index > 0 ? recordedBranch(history, callId, to) : null
         element.dataset.branch = branch === null ? '' : branch === index ? 'taken' : 'other'
       }
-      for (const { group, node, status } of cards) {
+      for (const { group, node, value, functional } of cards) {
         const selected = selection?.bodyId === bodyId && selection.node.id === node.id
         const current = step?.bodyId === bodyId && step.callId === callId && step.nodeId === node.id
-        const phase = callId == null ? null : history.nodes.get(`${callId}:${node.id}`)?.phase
+        const record = callId == null ? null : history.nodes.get(`${callId}:${node.id}`)
         const branch = recordedBranch(history, callId, node)
         group.classList.toggle('code-selected', selected)
         group.setAttribute('aria-pressed', String(selected))
@@ -138,10 +226,17 @@ export function renderSourceBody(doc, bodyId, selectNode, selectPattern) {
         group.classList.toggle('code-step-node', current)
         if (current) group.setAttribute('aria-current', 'step')
         else group.removeAttribute('aria-current')
-        group.dataset.state = phase === 'start' ? 'running' : phase || 'idle'
+        group.dataset.state = record?.phase === 'start' ? 'running' : record?.phase || 'idle'
         group.dataset.callId = callId ?? ''
-        const state = { running: '계산 중', done: '완료', error: '오류' }[group.dataset.state]
-        status.textContent = [current && '현재 단계', state, branch && (branch === 1 ? 'then 선택' : 'else 선택')].filter(Boolean).join(' · ')
+        group.dataset.branch = branch ? (branch === 1 ? 'then' : 'else') : ''
+        const state = group.dataset.state
+        const text = state === 'running' ? '평가 중'
+          : state === 'error' ? '오류'
+            : state === 'done' && !functional ? '= ' + describe(record.value) : ''
+        value.hidden = !text
+        value.dataset.state = state
+        value.textContent = text.length > VALUE_MAX ? text.slice(0, VALUE_MAX - 1) + '…' : text
+        value.title = state === 'error' ? record.message || '오류' : text
       }
     },
   }

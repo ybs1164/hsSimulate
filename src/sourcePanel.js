@@ -6,7 +6,8 @@ import { sourceLocation } from './sourceParser.js'
 import { createSourceHistory, describeTraceValue } from './sourceHistory.js'
 import { addArgumentOrigin, addTraceInspector } from './sourceDebuggerPanel.js'
 import { renderSourceBody } from './sourceGraphView.js'
-import { scopeName, scopeTone, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
+import { typeChainHtml } from './sourceTypeChain.js'
+import { scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
 // Read-only analysis uses the existing Graph area, never loadProject/autosave.
 export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph, onNeedInput = () => {} }) {
@@ -29,11 +30,14 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   manual.id = 'manual-tools'; manual.setAttribute('role', 'tabpanel'); manual.setAttribute('aria-labelledby', 'manual-tab')
   const pane = document.createElement('section')
   pane.className = 'code-pane'; pane.id = 'code-pane'; pane.hidden = true; pane.setAttribute('role', 'tabpanel'); pane.setAttribute('aria-labelledby', 'code-tab')
-  pane.innerHTML = `<div class="code-file-controls">
-      <button type="button" class="tool-button" id="code-open-files">.hs 파일 열기</button>
-      <button type="button" class="tool-button" id="code-paste-mode">붙여넣기</button>
-      <button type="button" class="tool-button" id="code-files-mode">파일 작업</button>
-      <input type="file" id="code-file-input" aria-label=".hs 파일 선택" accept=".hs" multiple hidden>
+  pane.innerHTML = `<div class="code-editor">
+      <div class="code-file-controls">
+        <button type="button" class="tool-button" id="code-paste-mode">붙여넣기</button>
+        <button type="button" class="tool-button" id="code-files-mode">파일 작업</button>
+        <button type="button" class="tool-button" id="code-open-files">.hs 열기</button>
+        <input type="file" id="code-file-input" aria-label=".hs 파일 선택" accept=".hs" multiple hidden>
+      </div>
+      <label id="code-input-label" for="code-input" class="code-visually-hidden">편집 원문</label><textarea id="code-input" wrap="off" spellcheck="false" aria-describedby="code-support"></textarea>
     </div>
     <div id="code-file-controls" hidden>
       <label for="code-file-view">현재 보고 있는 파일</label>
@@ -42,15 +46,9 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     </div>
     <p id="code-file-status" role="status" hidden></p>
     <div id="code-module-controls" hidden><label for="code-module">평가 대상 모듈</label><select id="code-module"></select></div>
-    <label id="code-input-label" for="code-input">편집 원문</label><textarea id="code-input" wrap="off" spellcheck="false" aria-describedby="code-support"></textarea>
     <button type="button" id="code-convert" class="tool-button primary">그래프로 변환</button>
     <p id="code-status" role="status" aria-live="polite"></p>
     <button type="button" id="code-error-location" class="tool-button" hidden>편집 원문의 오류 위치 열기</button>
-    <section class="code-target" aria-labelledby="code-target-heading">
-      <h2 id="code-target-heading">평가 대상</h2>
-      <p id="code-target-name"></p>
-      <ul id="code-functions" aria-label="분석 함수와 값"></ul>
-    </section>
     <details id="code-preview-details"><summary id="code-preview-version">변환된 원문 · 아직 변환되지 않음</summary>
       <pre id="code-source-preview" tabindex="0" aria-label="변환된 원문"></pre>
     </details>
@@ -67,45 +65,54 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   stopButton.type = 'button'
   stopButton.id = 'code-stop'
   stopButton.className = 'tool-button'
-  stopButton.textContent = '계산 중단'
+  stopButton.textContent = '중단'
   stopButton.hidden = true
   stopButton.disabled = true
   document.querySelector('#run').after(stopButton)
   const surface = document.createElement('div')
   surface.className = 'code-surface'; surface.hidden = true
+  // The function's signature, as the manual graph's signature card: `name :: A ▸ B`.
   surface.innerHTML = `<div class="code-graph-heading"></div>
-    <details class="code-call-browser"><summary>호출 요약</summary><div class="code-call-list"></div></details>
     <div class="code-graph-sheet"></div>`
   const graphHeading = surface.querySelector('.code-graph-heading'), graphSheet = surface.querySelector('.code-graph-sheet')
-  const callBrowser = surface.querySelector('.code-call-browser')
-  const callSummary = callBrowser.querySelector('summary'), callList = callBrowser.querySelector('.code-call-list')
-  callBrowser.addEventListener('toggle', renderCallBrowser)
   surface.addEventListener('click', event => {
-    if (!event.target.closest('button, summary, .code-node, .code-call-browser')) clearNodeSelection()
+    if (!event.target.closest('button, summary, .code-node')) clearNodeSelection()
   })
   surface.addEventListener('keydown', event => {
     if (event.key === 'Escape') clearNodeSelection()
   })
   document.querySelector('.canvas-wrap').append(surface)
+  // The manual graph's zoom control, for the code graph.
+  const zoomControl = document.createElement('div')
+  zoomControl.className = 'zoom-control code-zoom'
+  zoomControl.hidden = true
+  zoomControl.innerHTML = '<button type="button" id="code-zoom-out" aria-label="축소">−</button><span id="code-zoom-level">100%</span><button type="button" id="code-zoom-in" aria-label="확대">+</button><button type="button" id="code-fit" aria-label="화면에 맞추기" title="화면에 맞추기">⌗</button>'
+  document.querySelector('.canvas-wrap').append(zoomControl)
+  let zoom = 1
+  function setZoom(value) {
+    zoom = Math.round(Math.min(2, Math.max(0.3, value)) * 100) / 100
+    graphSheet.style.zoom = String(zoom)
+    zoomControl.querySelector('#code-zoom-level').textContent = `${Math.round(zoom * 100)}%`
+  }
+  zoomControl.querySelector('#code-zoom-out').onclick = () => setZoom(zoom - 0.1)
+  zoomControl.querySelector('#code-zoom-in').onclick = () => setZoom(zoom + 0.1)
+  zoomControl.querySelector('#code-fit').onclick = () => {
+    const width = graphSheet.scrollWidth / zoom, height = graphSheet.scrollHeight / zoom
+    if (!width || !height) return
+    setZoom(Math.min(1.5, surface.clientWidth / width, (surface.clientHeight - graphHeading.offsetHeight) / height))
+    surface.scrollTo(0, 0)
+  }
   const inspector = document.createElement('div'); inspector.className = 'code-inspector'; inspector.hidden = true
   document.querySelector('.inspector').append(inspector)
+  const stats = document.createElement('span'); stats.className = 'code-graph-stats'; stats.hidden = true
   const summary = document.createElement('span'); summary.className = 'code-runtime-status'; summary.hidden = true; summary.setAttribute('role', 'status'); summary.setAttribute('aria-live', 'polite')
-  document.querySelector('.canvas-footer').append(summary)
-  const crumb = document.createElement('b'); crumb.className = 'code-crumb'; crumb.hidden = true
+  document.querySelector('.canvas-footer').append(stats, summary)
+  // `← 코드 / ƒ name · 호출 #n`, as the manual graph's `← 최상위 그래프 / ƒ main`.
+  const crumb = document.createElement('span'); crumb.className = 'code-crumb'; crumb.hidden = true
+  crumb.innerHTML = '<button type="button" class="crumb-back code-crumb-back">← 코드</button><span aria-hidden="true">/</span><b class="code-crumb-name"></b><span class="code-crumb-call" hidden></span>'
   document.querySelector('.breadcrumbs').append(crumb)
-  const controls = document.createElement('div')
-  controls.className = 'code-history'
-  controls.hidden = true
-  controls.setAttribute('role', 'group')
-  controls.setAttribute('aria-label', '실행 기록 탐색')
-  controls.innerHTML = `<div class="code-history-buttons">
-    <button type="button" class="tool-button" id="code-history-first">처음</button>
-    <button type="button" class="tool-button" id="code-history-prev">이전</button>
-    <button type="button" class="tool-button" id="code-history-next">다음</button>
-    <button type="button" class="tool-button" id="code-stop-playback">자동 재생</button>
-    <button type="button" class="tool-button" id="code-history-find">현재 노드 찾기</button>
-    </div><output id="code-history-position"></output>`
-  document.querySelector('.canvas-wrap').before(controls)
+  const crumbBack = crumb.querySelector('.code-crumb-back'), crumbName = crumb.querySelector('.code-crumb-name'), crumbCall = crumb.querySelector('.code-crumb-call')
+  crumbBack.onclick = goBack
   const history = createSourceHistory(showStep)
   const savedDisabled = new Map(), viewPositions = new Map()
   const commands = [...document.querySelectorAll('#undo, #redo, #back-graph, .project-menu button, .project-menu select')]
@@ -124,7 +131,6 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     stdin = null
     history.load([])
     selectedNode = frameId = selectedCallId = graphOwner = step = null
-    callBrowser.open = false
     viewPositions.clear()
   }
   stopButton.onclick = () => {
@@ -132,17 +138,47 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     model.result = { error: { message: '사용자가 계산을 중단했습니다.' }, events: [] }
     render()
   }
-  const control = id => controls.querySelector('#' + id)
-  control('code-history-first').onclick = () => history.seek(0)
-  control('code-history-prev').onclick = () => { previewDetails.open = true; history.seek(history.position - 1) }
-  control('code-history-next').onclick = () => { previewDetails.open = true; history.seek(history.position + 1) }
-  control('code-stop-playback').onclick = () => history.playing ? history.pause() : history.play()
-  control('code-history-find').onclick = findNode
 
-  function findNode() {
-    const node = surface.querySelector('.code-step-node')
-    node?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
-    node?.focus({ preventScroll: true })
+  // The program's entry: main :: IO () (else a value), as the run button runs it.
+  const entryFunction = () => model.document && model.defaultFunction(model.document.functions.filter(fn => !model.files || fn.moduleName === model.moduleName))
+  const rootCall = () => history.childCalls(0).next().value
+  const atEntry = () => {
+    const viewed = viewFunction()
+    return !viewed || (viewed.id === entryFunction()?.id && (!history.length || frameId === (rootCall()?.callId ?? null)))
+  }
+  // `← 코드`: back to the entry — its recorded root call if there is a run.
+  function goBack() {
+    if (!model.document || model.stale) return
+    const root = rootCall()
+    if (history.length && root) { selectedCallId = root.callId; showCall(root); return }
+    const entry = entryFunction()
+    if (entry && entry.id !== model.selected) { clear(); model.selectFunction(entry.id); render(); return }
+    graphOwner = null
+    render()
+  }
+  function openDefinition(target) {
+    previewDetails.open = true
+    if (!model.files && model.document.functions.some(fn => fn.id === target)) {
+      clear()
+      model.selectFunction(target)
+      render()
+      return
+    }
+    history.pause(false)
+    showPosition(target, null, model.document.locations[target])
+  }
+  // Double-clicking a call opens what it ran: the recorded call made from this
+  // node in the shown call (with its values), else the function's definition.
+  function openNode(bodyId, node) {
+    if (model.stale || node.type !== 'function') return
+    const callId = history.calls.get(frameId)?.functionId === bodyId ? frameId : null
+    if (callId != null) {
+      for (const call of history.calls.values()) {
+        if (call.site?.callId === callId && call.site.nodeId === node.id) { showCall(call); return }
+      }
+    }
+    const target = model.document.locations[node.id]?.targetDefinition
+    if (target) openDefinition(target)
   }
   function showPosition(owner, callId, range, keepSelection = false) {
     const preserve = keepSelection && selectedNode?.binding && owner === selectedNode.bodyId && callId === frameId
@@ -299,7 +335,6 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   function mode(value) {
     if (active === value) return
     clear(); model.result = model.highlight = null
-    controls.hidden = true
     active = value
     if (active) onEnter()
     workspace.classList.toggle('code-mode', active)
@@ -309,6 +344,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     document.querySelector('.mobile-tabs [data-view="sidebar"]').textContent = active ? '코드' : '블록'
     onLayoutChange(active)
     manual.hidden = active; pane.hidden = !active; surface.hidden = !active; inspector.hidden = !active; summary.hidden = !active; crumb.hidden = !active
+    zoomControl.hidden = !active; stats.hidden = !active
     tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String((b.id === 'code-tab') === active)))
     for (const button of commands) {
       if (active) { savedDisabled.set(button, button.disabled); button.disabled = true }
@@ -351,18 +387,22 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   function refreshRunLabel() {
     if (!active) return
     const button = document.querySelector('#run'), fn = current()
-    button.querySelector('span').textContent = fn ? `평가 ${functionName(fn)}` : '분석 값 선택'
+    // As in the manual graph: an IO action is run (실행), a value is evaluated (평가).
+    const verb = fn?.signature.startsWith('IO ') ? '실행' : '평가'
+    button.querySelector('span').textContent = fn ? `${verb} ${functionName(fn)}` : '값 없음'
     button.disabled = calculating || model.stale || !fn || fn.arity > 0
-    button.title = model.stale ? '코드를 그래프로 변환하세요' : fn?.arity ? '인자가 없는 최상위 값만 평가합니다' : 'Graph JS로 선택한 코드 값을 한 번 평가합니다 (Ctrl/⌘+Enter)'
-    document.querySelector('#run-shortcut-label').textContent = '선택 값 평가'
+    button.title = model.stale ? '코드를 그래프로 변환하세요' : fn?.arity ? '인자가 없는 최상위 값만 평가합니다' : `Graph JS로 ${functionName(fn)}을(를) 한 번 ${verb}합니다 (Ctrl/⌘+Enter)`
+    document.querySelector('#run-shortcut-label').textContent = fn ? `${verb} ${functionName(fn)}` : '값 없음'
   }
   const functionName = fn => model.files && fn.moduleName ? `${fn.moduleName}.${fn.name}` : fn.name
   function renderStatus() {
     const errorLabel = { syntax: '구문 오류', names: '이름 오류', types: '타입 오류', support: '미지원', dependency: '모듈 의존성 오류', range: '범위 오류' }[model.error?.stage]
     status.textContent = model.error ? [model.document && '재변환 필요', errorLabel, model.error.message].filter(Boolean).join(' · ')
       : model.stale ? (model.document ? `재변환 필요 · 아래 그래프는 이전 v${model.document.version}입니다` : model.files ? '.hs 파일을 선택하고 변환하세요.' : '코드를 붙여 넣고 변환하세요')
-        : `v${model.document.version} 변환 완료 · 그래프는 읽기 전용`
-    if (model.storageError) status.append(' · 브라우저 저장 실패. 현재 편집은 이 탭에 남아 있습니다.')
+        : ''
+    if (model.storageError) status.append(`${status.textContent ? ' · ' : ''}브라우저 저장 실패. 현재 편집은 이 탭에 남아 있습니다.`)
+    // Only what needs attention is said here: a successful conversion is the graph itself.
+    status.hidden = !status.textContent
     status.dataset.state = model.error ? 'error' : model.stale ? 'stale' : 'ready'
     status.dataset.stage = model.error?.stage || ''
     errorLocation.hidden = !model.error?.span || !model.error.fileId
@@ -373,6 +413,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     const fileMode = Boolean(model.files)
     pane.querySelector('#code-paste-mode').setAttribute('aria-pressed', String(!fileMode))
     pane.querySelector('#code-files-mode').setAttribute('aria-pressed', String(fileMode))
+    fileButton.hidden = !fileMode
     pane.querySelector('#code-file-controls').hidden = !fileMode
     fileView.replaceChildren(...(model.files || []).map(file => {
       const name = model.sourceFile(file.id)?.moduleName || file.moduleName || '모듈 미확인'
@@ -391,20 +432,15 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     input.disabled = fileMode && !model.fileId
     removeButton.disabled = input.disabled
     pane.querySelector('#code-convert').disabled = input.disabled
-    pane.querySelector('#code-target-name').textContent = model.stale && moduleSelect.value
-      ? `${moduleSelect.value} · 변환 후 값을 선택하세요.`
-      : current() ? functionName(current()) : '변환 후 함수나 값을 선택하세요.'
-    const list = pane.querySelector('ul'); list.replaceChildren()
-    for (const fn of model.document?.functions || []) {
-      if (fileMode && fn.moduleName !== model.moduleName) continue
-      const li = document.createElement('li'), button = document.createElement('button')
-      button.type = 'button'; button.dataset.codeFunction = fn.id; button.textContent = `${fn.name} :: ${fn.signature}`
-      button.setAttribute('aria-pressed', String(model.selected === fn.id))
-      button.onclick = () => { clear(); model.selectFunction(fn.id); highlight(model.highlight); render(); onShowGraph() }
-      li.append(button); list.append(li)
-    }
-    crumb.textContent = `코드 / ${current() ? functionName(current()) : '미변환'}`
     renderSource(); renderGraph(); renderInspector(); renderPlayback()
+  }
+  function renderCrumb() {
+    const viewed = viewFunction()
+    crumbName.textContent = viewed ? `ƒ ${functionName(viewed)}` : '미변환'
+    crumbBack.hidden = atEntry()
+    const frame = history.calls.get(frameId)
+    crumbCall.hidden = !frame
+    crumbCall.textContent = frame ? `호출 #${frame.callId}` : ''
   }
   function renderSource() {
     preview.replaceChildren()
@@ -464,7 +500,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
       const origin = sourceArgumentOrigin(model.document, history, binding.origin)
       addArgumentOrigin(inspector, origin, destination + call, showOrigin)
     } else if (!selectedNode) {
-      text(model.stale ? '이전 변환 그래프입니다. 최신 코드는 재변환해야 평가할 수 있습니다.' : current()?.arity ? '매개변수가 있는 함수입니다. 인자가 없는 값에서 호출해 평가하세요.' : '상단 평가 버튼으로 선택한 값을 실행합니다.')
+      text(model.stale ? '이전 변환 그래프입니다. 최신 코드는 재변환해야 평가할 수 있습니다.' : current()?.arity ? '매개변수가 있는 함수입니다. 인자가 없는 값에서 호출해 평가하세요.' : '상단 실행 버튼으로 실행합니다. 호출 노드를 두 번 누르면 그 호출의 본문(없으면 정의)으로 들어갑니다.')
     }
     if (model.highlight && !model.stale) {
       const range = model.highlight, file = model.sourceFile(range.fileId), source = file?.source || ''
@@ -473,17 +509,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
       const pre = document.createElement('pre'); pre.textContent = source.slice(range.start, range.end); inspector.append(pre)
       if (range.targetDefinition) {
         const button = document.createElement('button'); button.type = 'button'; button.className = 'tool-button'; button.textContent = '호출한 함수 정의로 이동'
-        button.onclick = () => {
-          previewDetails.open = true
-          if (!model.files && model.document.functions.some(fn => fn.id === range.targetDefinition)) {
-            clear()
-            model.selectFunction(range.targetDefinition)
-            render()
-            return
-          }
-          history.pause(false)
-          showPosition(range.targetDefinition, null, model.document.locations[range.targetDefinition])
-        }
+        button.onclick = () => openDefinition(range.targetDefinition)
         inspector.append(button)
       }
     }
@@ -554,9 +580,30 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
 
   function renderGraph() {
     const viewed = viewFunction(), doc = model.document
-    graphHeading.textContent = viewed
-      ? `${functionName(viewed)}${viewed.signature ? ' :: ' + viewed.signature : ''} · v${doc.version}${model.stale ? ' · 재변환 필요' : ''}`
-      : '코드를 변환하면 이곳에 읽기 전용 그래프가 표시됩니다.'
+    graphHeading.replaceChildren()
+    graphHeading.hidden = false
+    if (viewed) {
+      const card = document.createElement('div')
+      card.className = 'code-signature'
+      const name = document.createElement('span')
+      name.className = 'code-signature-name'
+      name.textContent = functionName(viewed)
+      card.append(name)
+      if (viewed.signature) {
+        const colons = document.createElement('i')
+        colons.textContent = '::'
+        const chain = document.createElement('span')
+        chain.innerHTML = typeChainHtml(viewed.signature)
+        card.append(' ', colons, ' ', chain)
+      }
+      graphHeading.append(card)
+      if (model.stale) {
+        const stale = document.createElement('span')
+        stale.className = 'code-stale-chip'
+        stale.textContent = '재변환 필요'
+        graphHeading.append(stale)
+      }
+    } else graphHeading.textContent = '코드를 변환하면 이곳에 읽기 전용 그래프가 표시됩니다.'
     surface.classList.toggle('code-stale', model.stale)
     if (viewed?.id === renderedOwner && doc === renderedDoc) return
     if (renderedOwner && doc === renderedDoc) viewPositions.set(renderedOwner, [surface.scrollLeft, surface.scrollTop])
@@ -564,6 +611,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     renderedDoc = doc
     bodyViews = []
     graphSheet.replaceChildren()
+    stats.replaceChildren()
     if (!viewed) return
     for (const id of [viewed.id, ...viewed.equations.map(eq => eq.id)]) {
       const view = renderSourceBody(doc, id, selectGraphNode, (pattern, bodyId) => {
@@ -573,88 +621,33 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
         previewDetails.open = true
         highlight({ ...pattern.span, kind: 'pattern', owner: bodyId })
         renderSource(); renderInspector(); renderPlayback()
-      })
+      }, openNode)
       bodyViews.push(view)
       graphSheet.append(view.body)
     }
     surface.scrollTo(...(viewPositions.get(viewed.id) || [0, 0]))
-  }
-
-  function renderCallBrowser() {
-    callBrowser.hidden = !history.length
-    if (!history.length) { callList.replaceChildren(); return }
-    const frame = history.calls.get(frameId)
-    const children = frame ? [...history.childCalls(frame.callId)] : []
-    callSummary.textContent = frame ? `호출 요약 · #${frame.callId}의 하위 호출 ${children.length}개` : '호출 요약'
-    if (!callBrowser.open) { callList.replaceChildren(); return }
-    const doc = model.document
-    const rows = document.createDocumentFragment()
-    const parent = history.calls.get(frame?.parentCallId)
-    const button = (call, text) => {
-      const control = document.createElement('button')
-      control.type = 'button'
-      control.className = 'tool-button code-call-open'
-      control.dataset.openCall = call.callId
-      control.textContent = text
-      control.onclick = () => { showCall(call); callSummary.focus({ preventScroll: true }) }
-      return control
-    }
-    if (parent) rows.append(button(parent, `기록상 부모 · ${scopeName(doc, parent.functionId)} · #${parent.callId}`))
-    for (const call of children) {
-      const row = document.createElement('div')
-      row.className = 'code-call-row'
-      row.dataset.scopeTone = scopeTone(doc, call.functionId)
-      const name = scopeName(doc, call.functionId)
-      const open = button(call, `${name} · #${call.callId} · 본문 보기`)
-      const argumentsText = call.args.map((arg, index) => `${doc.nodes[call.functionId].params[index] || index + 1}=${showTrace(arg)}`)
-      const status = call.status === 'running' ? '평가 중' : call.status === 'error' ? '오류' : showTrace(call.value)
-      const summary = document.createElement('span')
-      summary.className = 'code-call-values'
-      summary.textContent = `${argumentsText.join(', ')}${argumentsText.length ? ' → ' : ''}${status}`
-      summary.title = summary.textContent
-      row.dataset.callStatus = call.status
-      row.append(open, summary)
-      rows.append(row)
-    }
-    if (!children.length) {
-      const message = document.createElement('p')
-      message.textContent = '현재 단계까지 이 본문에서 기록된 하위 호출이 없습니다.'
-      rows.append(message)
-    }
-    callList.replaceChildren(rows)
+    const count = bodyViews.reduce((sum, view) => ({ nodes: sum.nodes + view.stats.nodes, edges: sum.edges + view.stats.edges }), { nodes: 0, edges: 0 })
+    stats.innerHTML = `<span>읽기 전용</span><span>블록 <b>${count.nodes}</b>개</span><span>연결 <b>${count.edges}</b>개</span>`
   }
 
   function renderPlayback() {
     const frame = history.calls.get(frameId)
+    const describe = reference => describeTraceValue(reference, history.values, id => scopeName(model.document, id))
     for (const view of bodyViews) {
       const callId = view.body.dataset.codeBody === frame?.functionId ? frameId : null
-      view.update(history, callId, selectedNode, step)
+      view.update(history, callId, selectedNode, step, describe)
     }
     surface.style.scrollPaddingTop = `${graphHeading.offsetHeight + 12}px`
-    renderCallBrowser()
+    renderCrumb()
     if (!active) return
     stopButton.disabled=!calculating&&!stdin
-    controls.hidden = !history.length
-    const { position, length, playing } = history
-    control('code-history-first').disabled = position === 0
-    control('code-history-prev').disabled = position === 0
-    control('code-history-next').disabled = position === length
-    control('code-history-find').disabled = !surface.querySelector('.code-step-node')
-    control('code-stop-playback').disabled = position === length
-    control('code-stop-playback').textContent = playing ? '일시정지' : '자동 재생'
-    control('code-stop-playback').setAttribute('aria-pressed', String(playing))
+    surface.dataset.calculating=String(calculating)
     const omitted = model.result?.debug?.omitted || 0
     const clipped = omitted ? ` · 기록 ${omitted}단계 생략` : ''
     const valuesClipped = model.result?.debug?.valuesOmitted ? ' · 일부 값 생략' : ''
-    const phase = { start: '노드 진입', done: '노드 평가됨', error: '노드 오류' }[history.event?.phase]
-      || { enter: '호출 진입', return: '호출 반환', equation: '방정식 선택', 'call-error': '호출 오류', finish: '실행 종료' }[history.event?.kind]
-      || '실행 전'
-    control('code-history-position').textContent = `기록 ${position}/${length}${omitted ? ` (전체 ${length + omitted})` : ''} · ${phase}${clipped}${valuesClipped}`
-    surface.dataset.calculating=String(calculating)
     const final = history.position === history.length ? model.result : null
-    summary.textContent = stdin ? '입력 대기 중 (getLine) · 오른쪽 입력 칸에 한 줄을 입력하세요' : calculating ? 'Graph JS 계산 중 · 계산 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : history.playing ? '실행 기록 재생 중 · 계산은 한 번만 실행' : final?.error ? `Graph JS 오류: ${final.error.message}` : final ? `Graph JS 결과: ${show(final.value)}${sourceValueTruncated(final.value)?' · 표시 일부 생략':''}` : history.length ? '실행 기록 탐색 중' : '읽기 전용 코드 그래프 · Graph JS'
-  }
-  async function evaluate() {
+    summary.textContent = stdin ? '입력 대기 중 (getLine) · 오른쪽 입력 칸에 한 줄을 입력하세요' : calculating ? 'Graph JS 평가 중 · 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : final?.error ? `Graph JS 오류: ${final.error.message}${clipped}` : final ? `Graph JS 결과: ${show(final.value)}${sourceValueTruncated(final.value)?' · 표시 일부 생략':''}${clipped}${valuesClipped}` : 'Graph JS'
+  }  async function evaluate() {
     if (!active || model.stale || !current() || current().arity) return
     clear()
     const token=generation
@@ -673,7 +666,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
           showPosition(result.error.span.owner, null, { ...result.error.span, kind: 'error' })
         }
       }
-    } else history.play()
+    } else history.seek(history.length)
   }
   return { get active() { return active }, refreshRunLabel, evaluate }
 }

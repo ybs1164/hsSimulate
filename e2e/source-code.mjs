@@ -23,7 +23,8 @@ async function js(expression) {
 }
 const click = selector => js(`document.querySelector(${JSON.stringify(selector)}).click()`)
 const source = async text => { await js(`(() => { const el = document.querySelector('#code-input'); el.value = ${JSON.stringify(text)}; el.dispatchEvent(new Event('input', { bubbles: true })) })()`); await click('#code-convert'); await sleep(100) }
-const select = name => js(`[...document.querySelectorAll('#code-functions button')].find(b => b.textContent.startsWith(${JSON.stringify(name + ' ::')})).click()`)
+// Opening a function is a double click on a call to it (the sidebar no longer lists functions).
+const select = name => js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === ${JSON.stringify(name)}).dispatchEvent(new MouseEvent('dblclick', { bubbles: true }))`)
 const snapshot = () => js(`localStorage.getItem('hs-simulate:project')`)
 const savedCode = () => js(`localStorage.getItem('hs-simulate:code-document:v1')`)
 async function waitResult(expected) {
@@ -37,7 +38,7 @@ async function waitResult(expected) {
 }
 async function waitPlayback() {
   for(let i=0;i<160;i++){
-    if(await js(`document.querySelector('#code-stop-playback').disabled&&document.querySelector('.code-surface').dataset.calculating!=='true'`))return
+    if(await js(`document.querySelector('.code-surface').dataset.calculating!=='true'`))return
     await sleep(50)
   }
   throw new Error('execution playback did not finish')
@@ -64,16 +65,15 @@ try {
   for (let i = 0; i < 150 && !(await js(`!!document.querySelector('#code-tab')`).catch(() => false)); i++) await sleep(100)
   await sleep(450)
   const manual = await snapshot(), example = 'add :: Int -> Int -> Int\nadd x y = x + y\n\nresult :: Int\nresult = add 3 5\n'
-  await check('add/result → 8; calls and definitions have distinct exact source highlights; real execution playback', async () => {
+  await check('add/result → 8; calls and definitions have distinct exact source highlights; returned values on nodes', async () => {
     await click('#code-tab'); await source(example)
-    expect(await js(`document.querySelectorAll('#code-functions button').length === 2`), 'function list missing')
+    expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && document.querySelector('#run').textContent.includes('평가 result')`), 'entry value not shown')
     await click('#run')
-    for(let i=0;i<40 && !(await js(`!!document.querySelector('.code-node[data-state="running"]')`));i++)await sleep(25)
-    expect(await js(`!!document.querySelector('.code-node[data-state="running"]')`), 'running state not visible')
     await waitResult('8');await waitPlayback()
     expect(await js(`document.querySelector('.code-result')?.dataset.result === '8'`), 'expected 8')
     expect(await js(`document.querySelectorAll('.code-node[data-state="done"]').length === 3`), 'wrong visible completion nodes')
-    await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('text').textContent === 'add').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
+    expect(await js(`[...document.querySelectorAll('.code-node-value')].some(v => v.textContent === '= 8')`), 'returned value chip missing')
+    await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === 'add').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add 3 5'`), 'call span incorrect')
     expect(await js(`Number(document.querySelector('#code-source-preview mark').dataset.start)`) === example.lastIndexOf('add 3 5'), 'wrong call offset')
     // Real pointer resize in code mode; manual graph stays untouched.
@@ -89,13 +89,13 @@ try {
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add x y = x + y'`), 'definition span incorrect')
     expect(await js(`document.querySelectorAll('.code-edge').length === 5`), 'parameter/ref/operator/output connections missing')
     expect(await js(`document.querySelector('#run').disabled`), 'function with parameters should not run directly')
-    await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('text').textContent === 'x' && n.querySelectorAll('text')[1].textContent.includes('ref')).dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
+    await js(`[...document.querySelectorAll('.code-node[data-kind="ref"]')].find(n => n.querySelector('.code-node-name').textContent === '↪ x').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
     expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'x'`), 'parameter occurrence span incorrect')
     await shot('source-add-definition.png')
     expect(await snapshot() === manual, 'conversion modified manual project')
   })
   await check('stale code cancels results/highlights; all failed conversions preserve last successful graph and storage', async () => {
-    const saved = await savedCode(), functions = await js(`document.querySelector('#code-functions').textContent`)
+    const saved = await savedCode(), functions = await js(`document.querySelector('.code-graph-sheet').textContent`)
     for (const [text, reason] of [
       ['result :: Int\nresult = missing', '정의되지 않은'],
       ['result :: Int\nresult = 1\nresult = 2', '중복'],
@@ -107,7 +107,7 @@ try {
       await source(text)
       expect((await js(`document.querySelector('#code-status').textContent`)).includes(reason), 'wrong diagnostic: ' + reason)
       expect(await savedCode() === saved && await snapshot() === manual, 'failed conversion overwrote saved data')
-      expect(await js(`document.querySelector('#code-functions').textContent`) === functions, 'last successful graph lost')
+      expect(await js(`document.querySelector('.code-graph-sheet').textContent`) === functions, 'last successful graph lost')
       expect(await js(`document.querySelector('#run').disabled && !document.querySelector('#code-source-preview mark') && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'stale result or highlight remains')
     }
   })
@@ -131,7 +131,7 @@ try {
     await reloadApp(js)
     expect(await snapshot() === manual && await savedCode() === saved, 'reload modified project/source storage')
     await click('#code-tab')
-    expect(await js(`document.querySelectorAll('#code-functions button').length === 2 && !document.querySelector('.code-result, #code-source-preview mark, .code-node[data-state="done"]')`), 'restored transient result or lost source')
+    expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && !!document.querySelector('.code-node') && !document.querySelector('.code-result, #code-source-preview mark, .code-node[data-state="done"]')`), 'restored transient result or lost source')
     await click('#manual-tab')
     expect(await js(`!document.querySelector('#manual-tools').hidden && document.querySelector('#run').textContent.includes('main') && !document.querySelector('#reset').disabled`), 'manual controls not restored')
     expect(await snapshot() === manual, 'manual state changed')
@@ -150,19 +150,18 @@ try {
     await source('loop :: Int -> Int\nloop n = loop n\nresult :: Int\nresult = if False && (loop 0 == 0) || True then 8 else div 1 0')
     await click('#run');await waitResult('8');await waitPlayback()
     expect(await js(`document.querySelector('.code-result')?.dataset.result==='8'`),'lazy evaluation failed')
-    expect(await js(`[...document.querySelectorAll('.code-node')].filter(n=>['loop','div'].includes(n.querySelector('text').textContent)).every(n=>n.dataset.state==='idle')`),'dead branch was animated')
+    expect(await js(`[...document.querySelectorAll('.code-node')].filter(n=>['loop','div'].includes(n.querySelector('.code-node-name').textContent)).every(n=>n.dataset.state==='idle')`),'dead branch was animated')
     await source('loop :: Int -> Int\nloop n = loop (n + 1)\nresult :: Int\nresult = loop 0');await click('#run');await waitResult('error')
     expect(await js(`document.querySelector('.code-result')?.textContent.includes('코드 실행 제한')`),'missing controlled work limit for runaway recursion')
     expect(await js(`!!document.querySelector('#code-source-preview mark')`),'error has no source highlight')
     await source('result :: Bool\nresult = (-7) `mod` 3 == 2');await click('#run');await waitResult('True')
     expect(await js(`document.querySelector('.code-result')?.dataset.result==='True'`),'Bool correction failed')
   })
-  await check('calculation stop terminates Worker; replay stop preserves result; stale replies never leak',async()=>{
+  await check('calculation stop terminates Worker; stale replies never leak',async()=>{
     await source('result :: Int\nresult = 4 + 7')
     await js(`document.querySelector('#run').click();document.querySelector('#code-stop').click()`);await sleep(250)
     expect(await js(`document.querySelector('.code-result')?.textContent.includes('사용자가 계산을 중단')`),'Worker stop failed')
-    await click('#run');await waitResult('11');await click('#code-stop-playback')
-    expect(await js(`document.querySelector('.code-result')?.dataset.result==='11'&&document.querySelector('#code-stop-playback').getAttribute('aria-pressed')==='false'`),'replay stop changed calculation')
+    await click('#run');await waitResult('11')
     await click('#run');await click('#manual-tab');await sleep(300);await click('#code-tab')
     expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-node[data-state="done"],.code-node[data-state="running"]')`),'Worker reply leaked after mode switch')
     await click('#manual-tab')
@@ -200,7 +199,7 @@ try {
     expect(await snapshot() === after, 'manual autosave did not restore')
     expect(await js(`document.querySelectorAll('.execution-mark').length === 0`), 'manual transient animation restored')
     await click('#code-tab')
-    expect(await savedCode() === analysisBefore && await js(`document.querySelectorAll('#code-functions button').length > 0`), 'manual edit replaced analysis source')
+    expect(await savedCode() === analysisBefore && await js(`document.querySelectorAll('.code-node').length > 0`), 'manual edit replaced analysis source')
   })
   console.log(errors.length ? `Page errors:\n${errors.join('\n')}` : 'No page or console errors.')
   console.log(`${8 - failures}/8 source UI checks passed`)

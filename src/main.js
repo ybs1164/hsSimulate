@@ -44,6 +44,7 @@ import { PLAYER_MODULES, buildPlayerHtml } from './exportHtml.js'
 const playerSources = Object.fromEntries(Object.entries(import.meta.glob(['./typeSystem.js', './classEnv.js', './dataTypes.js', './literals.js', './classMethods.js', './matchGraph.js', './ioRuntime.js', './evaluator.js', './runtime.js', './player.js'], { query: '?raw', import: 'default', eager: true })).map(([path, code]) => [path.slice(2, -3), code]))
 import { STORAGE_KEY, ProjectError, createHistory, mergeBuiltins, parseProject, serializeProject, upgradeProject } from './project.js'
 import { BUILTIN_GROUPS, CLASS_NOTES, classLabel } from './classGroups.js'
+import { FN_TYPE_COLOR, NEUTRAL_TYPE_COLOR, TYPE_COLORS, userTypeColor, varColor } from './typeColors.js'
 // Classes print under their Haskell names (Ring as Num, …) everywhere the app shows a type.
 setClassLabels(classLabel)
 
@@ -53,7 +54,7 @@ app.innerHTML = `
   <main class="shell">
     <header class="topbar">
       <div class="brand"><span class="brand-mark">λ</span><span>hs / simulate</span><span class="beta">v1</span></div>
-      <div class="top-actions"><button class="tool-button" id="help">도움말</button><button class="tool-button" id="toggle-inspector" aria-controls="inspector-panel" aria-expanded="true">속성 패널</button></div>
+      <div class="top-actions"><button class="tool-button" id="help">도움말</button></div>
     </header>
     <section class="workspace">
       <aside class="sidebar">
@@ -88,7 +89,7 @@ app.innerHTML = `
         <div class="canvas-wrap"><div id="play-panel" hidden></div><div id="console-panel" hidden></div><div id="type-panel" hidden></div><canvas id="graph-canvas"></canvas><div class="canvas-empty" hidden><b>빈 그래프예요</b><span>사이드바에서 값·함수를 추가하거나 캔버스로 끌어다 놓으세요.</span><span><kbd data-shortcut="K"></kbd> 블록 검색 · <i>프로젝트 › 템플릿</i>으로 예제 열기</span></div><div id="port-editor"></div><div class="zoom-control"><button id="zoom-out">−</button><span id="zoom-level">100%</span><button id="zoom-in">+</button><button id="fit">⌗</button><button id="unfold-all" title="모든 함수 펼치기: 슬롯에 꽂힌 것을 캔버스에 보여요">⤢</button><button id="fold-all" title="모든 함수 접기: 꽂힌 것을 슬롯 안에 넣어요">⤡</button></div></div>
         <footer class="canvas-footer"><span>블록 <b id="node-count">2</b>개</span><span>연결 <b id="connection-count">0</b>개</span><span class="footer-spacer"></span><span class="shortcut"><kbd data-shortcut="Enter"></kbd><span id="run-shortcut-label">실행 add</span></span></footer>
       </section>
-      <aside class="inspector" id="inspector-panel"><div class="inspector-title"><span>속성</span><button class="close-inspector" aria-label="속성 패널 닫기">×</button></div><div id="inspector-content"></div></aside>
+      <aside class="inspector" id="inspector-panel"><div class="inspector-title"><span>속성</span></div><div id="inspector-content"></div></aside>
     </section>
   </main>
 `
@@ -109,19 +110,10 @@ function setupShortcutHints() {
   document.querySelector('#redo').title = `Redo (${shortcutModifier} Shift Z)`
   document.querySelectorAll('[data-shortcut]').forEach((el) => { el.textContent = `${shortcutModifier} ${el.dataset.shortcut}` })
 }
-function toggleInspector(open) {
-  document.querySelector('.inspector').hidden = !open
-  document.querySelector('.workspace').classList.toggle('inspector-hidden', !open)
-  document.querySelector('#toggle-inspector').setAttribute('aria-expanded', String(open))
-  window.dispatchEvent(new Event('resize'))
-}
-// The top bar: the inspector toggle (collapsed on narrow screens), help, and
-// the Project menu, which closes after use.
+// The inspector is always a column of the workspace (a tab of its own at
+// phone width): there is no control that hides it, so nothing can strand it.
+// The top bar: help, and the Project menu, which closes after use.
 function setupTopBar() {
-  document.querySelector('#toggle-inspector').onclick = () => toggleInspector(document.querySelector('.workspace').classList.contains('inspector-hidden'))
-  if (matchMedia('(max-width:1050px)').matches) {
-    toggleInspector(false)
-  }
   document.querySelector('#help').onclick = () => {
     const dialog = document.createElement('dialog')
     dialog.className = 'help-dialog'
@@ -1974,18 +1966,14 @@ const CHIP_W = 150       // default (and minimum) value-chip width; a chip grows
 const CHIP_MAX_W = 420   // past this a chip's text is cut with an ellipsis (never squeezed)
 const CHIP_H = FN_H      // chip height — the same height as a function block, so a value is visibly the same pill, not a flattened one
 const CHIP_FONT = 15     // world px, value text inside a chip
-const TYPE_COLORS = { Int: '#4f8ef7', Integer: '#e8b23c', Word: '#35b4e0', Float: '#3cbe84', Double: '#a96ef0', Rational: '#d66bd1', Natural: '#e07a5f', Bool: '#ed6b84' }
-const VAR_PALETTE = ['#8b7cf2', '#5fa8e8', '#3cbe9e', '#e8b23c', '#ed8fa8', '#4fc2c2', '#b98fef', '#f0954a']
-const FN_TYPE_COLOR = '#6c5ce7'
-const USER_TYPE_PALETTE = ['#e07a5f', '#3d9970', '#d4a017', '#c2508a', '#2f8fb8', '#8a6bd6', '#d9653b'] // declared types: one steady colour each, by name
 const NEUTRAL_BORDER = '#d6d1e8'  // shared, undecorated outline for every pill — function block or value chip alike
 const ACCENT = '#6c5ce7'
 function colorForType(type, namer) {
-  if (!type) return '#9691a8'
+  if (!type) return NEUTRAL_TYPE_COLOR
   if (type.kind === 'fun') return FN_TYPE_COLOR
-  if (type.kind === 'con') return TYPE_COLORS[type.name] || (types[type.name] ? USER_TYPE_PALETTE[[...type.name].reduce((h, c) => (h * 31 + c.charCodeAt(0)) >>> 0, 7) % USER_TYPE_PALETTE.length] : '#9691a8')
+  if (type.kind === 'con') return TYPE_COLORS[type.name] || (types[type.name] ? userTypeColor(type.name) : NEUTRAL_TYPE_COLOR)
   if (type.kind === 'app') return colorForType(type.fn, namer) // `Maybe Int` reads as its head, `Maybe`
-  return VAR_PALETTE[namer(type.id).charCodeAt(0) % VAR_PALETTE.length]
+  return varColor(namer(type.id))
 }
 function point(node) { return { x: node.x * state.zoom + state.offset.x, y: node.y * state.zoom + state.offset.y } }
 function toScreen(world) { return { x: world.x * state.zoom + state.offset.x, y: world.y * state.zoom + state.offset.y } }
@@ -2886,7 +2874,8 @@ function renderExecutionOverlay() {
     return
   }
   const graph = executionContext.graph
-  const labels = { running: '계산 중', done: '완료', error: '오류', result: '결과' }
+  // The same words as the code graph and its call trace: 평가 중 · 반환 · 오류.
+  const labels = { running: '평가 중', done: '반환', error: '오류', result: '결과' }
   const glyphs = { running: '●', done: '✓', error: '!', result: '→' }
   function ring(id, status, detail = {}) {
     const node = graph[id]
@@ -4877,16 +4866,6 @@ function setupWorkspaceResize() {
     draw()
   } })
 }
-// The inspector opens and closes from the top bar's Inspector button (one
-// control, not one per place it could be reopened from) and its own ×.
-function setupInspectorButtons() {
-  const closeInspector = document.querySelector('.close-inspector')
-  closeInspector.setAttribute('aria-label', 'Inspector 닫기')
-  closeInspector.addEventListener('click', () => {
-    toggleInspector(false)
-    document.querySelector('#toggle-inspector').focus({ preventScroll: true })
-  })
-}
 // On a phone-width screen the workspace shows one column at a time, picked
 // from a tab bar at the bottom: the blocks, the canvas, or the inspector.
 // Actions that lead to another column switch to it.
@@ -4897,7 +4876,6 @@ function showMobileView(view) {
   const workspace = document.querySelector('.workspace')
   workspace.dataset.view = view
   document.querySelectorAll('.mobile-tabs button').forEach((b) => b.setAttribute('aria-selected', String(b.dataset.view === view)))
-  if (view === 'inspector') toggleInspector(true)
 }
 function setupMobileTabs() {
   const bar = document.createElement('nav')
@@ -4914,7 +4892,6 @@ function setupMobileTabs() {
   document.querySelector('.sidebar').addEventListener('click', (event) => {
     if (event.target.closest('.library-item, .add-call, .derived-item')) setTimeout(() => showMobileView('canvas'))
   })
-  document.querySelector('#toggle-inspector').addEventListener('click', () => showMobileView('inspector'))
 }
 // Restore the autosaved project, if any, then start history from whatever
 // is on screen.
@@ -4972,7 +4949,6 @@ function main() {
   setupToolbar()
   setupSidebarButtons()
   const setWorkspaceMode = setupWorkspaceResize()
-  setupInspectorButtons()
   setupMobileTabs()
   restoreSavedProject()
   codeAnalysis = initSourcePanel({
@@ -4981,7 +4957,7 @@ function main() {
     onLayoutChange: setWorkspaceMode,
     onShowGraph() { showMobileView('canvas') },
     // getLine is answered in the inspector: make sure it's showing.
-    onNeedInput() { if (document.querySelector('.workspace').classList.contains('inspector-hidden')) toggleInspector(true); showMobileView('inspector') },
+    onNeedInput() { showMobileView('inspector') },
   })
 }
 main()

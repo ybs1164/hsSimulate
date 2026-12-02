@@ -65,7 +65,7 @@ export function addTraceInspector(host, documentModel, history, selectedCallId, 
         details.append(route)
       }
     }
-    field('상태', { running: '평가 중', done: '반환됨', error: '오류' }[call.status])
+    field('상태', { running: '평가 중', done: '반환', error: '오류' }[call.status])
     const result = field('반환값', call.status === 'error' ? call.message : show(call.value))
     result.className = 'code-trace-return'
     section.append(details)

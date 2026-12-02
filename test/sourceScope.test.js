@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import { readFileSync } from 'node:fs'
 import { compileSource, compileSourceFiles, evaluateSource } from '../src/sourceGraph.js'
 import { createSourceHistory, describeTraceValue } from '../src/sourceHistory.js'
-import { recordedBranch, scopeName, scopeTone, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from '../src/sourceScope.js'
+import { recordedBranch, scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from '../src/sourceScope.js'
 
 const fixture = name => readFileSync(new URL(`fixtures/source-scope/${name}.hs`, import.meta.url), 'utf8')
 const bodyNode = (doc, bodyId, type, label) => Object.values(doc.functionBodies[bodyId]).find(node => node.type === type && node.label === label)
@@ -102,11 +102,9 @@ test('qualified module functions and independent equation binders have exact own
   const b = { id: 'B.hs', name: 'B.hs', source: 'module B where\nsame :: [Int] -> Int\nsame [i] = i * 2' }
   const entry = { id: 'Main.hs', name: 'Main.hs', source: 'module Main where\nimport qualified A\nimport qualified B\nresult :: Int\nresult = A.same [2,2] + B.same [2]' }
   const doc = compileSourceFiles([entry, a, b], 8)
-  const reordered = compileSourceFiles([b, a, entry], 9)
   const first = doc.functions.find(fn => fn.moduleName === 'A')
   const second = doc.functions.find(fn => fn.moduleName === 'B')
   assert.deepEqual([scopeName(doc, first.id), scopeName(doc, second.id)], ['A.same', 'B.same'])
-  assert.equal(scopeTone(doc, first.id), scopeTone(reordered, reordered.functions.find(fn => fn.moduleName === 'A').id))
   const { history, result, calls, binding } = replay(doc)
   assert.equal(result.value, 8)
   const groups = [...first.equations, ...second.equations].map(eq => {
@@ -116,7 +114,6 @@ test('qualified module functions and independent equation binders have exact own
   })
   assert.equal(new Set(groups.map(item => item.declaration.id)).size, 3)
   assert.deepEqual(groups.map(item => sourceBindingRanges(doc, item)[0].fileId), ['A.hs', 'A.hs', 'B.hs'])
-  assert.equal(scopeTone(doc, first.id), scopeTone(doc, first.equations[0].id))
 })
 
 test('a lifted lambda distinguishes shadowed parameters and ties captures to their lexical owner', () => {
