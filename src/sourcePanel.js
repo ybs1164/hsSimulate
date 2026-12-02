@@ -38,7 +38,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         <button type="button" class="tool-button" id="code-open-files">.hs 열기</button>
         <input type="file" id="code-file-input" aria-label=".hs 파일 선택" accept=".hs" multiple hidden>
       </div>
-      <label id="code-input-label" for="code-input" class="code-visually-hidden">편집 원문</label><textarea id="code-input" wrap="off" spellcheck="false"></textarea>
+      <label id="code-input-label" for="code-input" class="code-visually-hidden">편집 원문</label><div class="code-input-wrap"><pre class="code-input-highlight" aria-hidden="true"></pre><textarea id="code-input" wrap="off" spellcheck="false"></textarea></div>
     </div>
     <div id="code-file-controls" hidden>
       <label for="code-file-view">현재 보고 있는 파일</label>
@@ -50,16 +50,12 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     <button type="button" id="code-convert" class="tool-button primary">그래프로 변환</button>
     <p id="code-status" role="status" aria-live="polite"></p>
     <button type="button" id="code-error-location" class="tool-button" hidden>편집 원문의 오류 위치 열기</button>
-    <details id="code-preview-details"><summary id="code-preview-version">변환된 원문 · 아직 변환되지 않음</summary>
-      <pre id="code-source-preview" tabindex="0" aria-label="변환된 원문"></pre>
-    </details>
     `
   sidebar.querySelector('.side-heading').after(pane)
-  const input = pane.querySelector('textarea'), status = pane.querySelector('#code-status'), preview = pane.querySelector('pre')
+  const input = pane.querySelector('textarea'), status = pane.querySelector('#code-status'), layer = pane.querySelector('.code-input-highlight')
   const fileInput = pane.querySelector('#code-file-input'), fileView = pane.querySelector('#code-file-view')
   const moduleSelect = pane.querySelector('#code-module'), fileStatus = pane.querySelector('#code-file-status')
   const fileButton = pane.querySelector('#code-open-files'), removeButton = pane.querySelector('#code-remove-file')
-  const previewDetails = pane.querySelector('#code-preview-details'), previewVersion = pane.querySelector('#code-preview-version')
   const errorLocation = pane.querySelector('#code-error-location')
   const stopButton = document.createElement('button')
   stopButton.type = 'button'
@@ -158,7 +154,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     render()
   }
   function openDefinition(target) {
-    previewDetails.open = true
     if (!model.files && model.document.functions.some(fn => fn.id === target)) {
       clear()
       model.selectFunction(target)
@@ -214,7 +209,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   function showCall(call, atSite = false) {
     if (!call) return
     history.pause(false)
-    previewDetails.open = true
     selectedCallId = call.callId
     const site = atSite ? call.site : null
     showPosition(site?.functionId || call.functionId, site?.callId || call.callId,
@@ -224,7 +218,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   function selectGraphNode(bodyId, node, key) {
     if (model.stale) return
     history.pause(false)
-    previewDetails.open = true
     const doc = model.document
     const binding = sourceBinding(doc, bodyId, node.id, history.calls.get(frameId))
     selectedNode = { bodyId, node, binding }
@@ -324,7 +317,15 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     input.focus()
     input.setSelectionRange(error.span.start, error.span.end)
   }
-  previewDetails.addEventListener('toggle', () => { if (previewDetails.open) scrollPreview() })
+  // The highlight layer scrolls with the code over it.
+  // It covers only the editor's visible text area (its scrollbars excluded), so both scroll alike.
+  function syncLayer() {
+    layer.style.right = `${input.offsetWidth - input.clientWidth}px`
+    layer.style.bottom = `${input.offsetHeight - input.clientHeight}px`
+    layer.scrollTop = input.scrollTop; layer.scrollLeft = input.scrollLeft
+  }
+  input.addEventListener('scroll', syncLayer)
+  new ResizeObserver(syncLayer).observe(input)
 
   window.addEventListener('keydown', event => {
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); evaluate() }
@@ -480,14 +481,14 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     crumbCall.hidden = !frame
     crumbCall.textContent = frame ? `호출 #${frame.callId}` : ''
   }
+  // What the selected block (and its variable's other uses) is in the code:
+  // marked on a layer under the editor, while the code is what the graph shows.
   function renderSource() {
-    preview.replaceChildren()
-    const file = model.sourceFile(), source = file?.source || '', range = model.highlight
-    preview.dataset.fileId = file?.id || ''
-    preview.dataset.filename = file?.name || ''
+    layer.replaceChildren()
     fileView.title = fileView.selectedOptions[0]?.textContent || ''
-    previewVersion.textContent = file ? `변환된 원문 v${model.document.version}${file.name ? ' · ' + file.name : ''}` : '변환된 원문 · 아직 변환되지 않음'
-    if (!range || model.stale || range.fileId !== file?.id) { preview.textContent = source; return }
+    const file = model.sourceFile(), range = model.highlight
+    const source = input.value
+    if (!range || model.stale || !file || range.fileId !== file.id || source !== file.source) { layer.textContent = source + '\n'; syncLayer(); return }
     const mark = document.createElement('mark'); mark.textContent = source.slice(range.start, range.end)
     mark.dataset.start = range.start; mark.dataset.end = range.end; mark.dataset.version = range.version
     mark.dataset.fileId = file.id
@@ -495,28 +496,23 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       .filter(item => item.fileId === file.id && (item.end <= range.start || item.start >= range.end))
     let offset = 0
     for (const item of [...related, range].sort((a, b) => a.start - b.start)) {
-      preview.append(source.slice(offset, item.start))
-      if (item === range) preview.append(mark)
+      layer.append(source.slice(offset, item.start))
+      if (item === range) layer.append(mark)
       else {
         const occurrence = document.createElement('span')
         occurrence.className = 'code-source-related'
         Object.assign(occurrence.dataset, { start: item.start, end: item.end })
         occurrence.textContent = source.slice(item.start, item.end)
-        preview.append(occurrence)
+        layer.append(occurrence)
       }
       offset = item.end
     }
-    preview.append(source.slice(offset))
-    input.setSelectionRange(range.start, range.end)
-    scrollPreview()
-  }
-  function scrollPreview() {
-    const mark = preview.querySelector('mark')
-    if (!mark || !previewDetails.open) return
-    const top = mark.offsetTop
-    if (top < preview.scrollTop || top + mark.offsetHeight > preview.scrollTop + preview.clientHeight) {
-      preview.scrollTop = Math.max(0, top - preview.clientHeight / 3)
-    }
+    layer.append(source.slice(offset) + '\n')
+    // Bring the mark into view in the editor.
+    const top = mark.offsetTop - layer.offsetTop, left = mark.offsetLeft
+    if (top < input.scrollTop || top + mark.offsetHeight > input.scrollTop + input.clientHeight) input.scrollTop = Math.max(0, top - input.clientHeight / 3)
+    if (left < input.scrollLeft || left > input.scrollLeft + input.clientWidth - 40) input.scrollLeft = Math.max(0, left - 40)
+    syncLayer()
   }
   // The inspector: the function on screen and its result — nothing else.
   function renderInspector() {
@@ -712,7 +708,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       const range = file && declarationRange(file.source, kind, name, member)
       if (!range) return
       selectedNode = null
-      previewDetails.open = true
       highlight({ ...range, fileId: file.id, kind: kind === 'type' ? 'declaration' : kind })
       renderSource(); renderInspector()
     }) : []))
@@ -764,7 +759,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         if (model.stale) return
         history.pause(false)
         selectedNode = null
-        previewDetails.open = true
         highlight({ ...pattern.span, kind: 'pattern', owner: bodyId })
         renderSource(); renderInspector(); renderPlayback()
       }, openNode, model.stale ? null : bodyEditing(doc, id), blockLayout(id))

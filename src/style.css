@@ -64,7 +64,7 @@ body{margin:0;min-width:1040px;min-width:0!important}
 .code-visually-hidden{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0}
 /* The editor: its source modes as the header chips of one box. */
 .code-editor{flex:none;border:1px solid var(--line);border-radius:var(--radius-sm);overflow:hidden;background:var(--panel)}
-.code-pane textarea{display:block;resize:vertical;width:100%;box-sizing:border-box;min-height:160px;height:210px;max-height:50vh;border:0;border-radius:0;padding:9px 10px;font:11px/1.7 'DM Mono',monospace;tab-size:2;color:var(--ink);background:var(--panel)}
+.code-pane textarea{display:block;resize:vertical;width:100%;box-sizing:border-box;min-height:160px;height:210px;max-height:50vh;border:0;border-radius:0;padding:9px 10px;font:11px/1.7 'DM Mono',monospace;tab-size:2;color:var(--ink);background:transparent;position:relative;white-space:pre;overflow:auto}
 .code-pane textarea:focus-visible{outline:2px solid var(--accent);outline-offset:-2px}
 .code-pane p,.code-pane details{font-size:11px;line-height:1.65;margin:0;overflow-wrap:anywhere}
 .code-file-controls{display:flex;gap:4px;align-items:center;padding:6px;border-bottom:1px solid var(--line);background:#faf9fd}
@@ -76,14 +76,11 @@ body{margin:0;min-width:1040px;min-width:0!important}
 #code-file-view,#code-module{width:100%;min-width:0;border:1px solid var(--line);border-radius:8px;padding:6px 8px;color:var(--ink);background:var(--panel);font:11px 'DM Sans',sans-serif;text-overflow:ellipsis}
 #code-file-status[data-state="read-error"]{color:#a72b45}
 .code-pane details{color:#767086}.code-pane summary{cursor:pointer}
-#code-preview-details{border:1px solid var(--line);border-radius:9px;padding:6px 8px}
 #code-error-location[hidden],#code-stop[hidden]{display:none}
 .code-mode .toolbar-actions{max-width:100%}
 .code-mode #run span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .code-patterns{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px 0}.code-patterns button{font-family:'DM Mono',monospace}
 #code-status[data-state="error"]{color:#a22a42}#code-status[data-state="stale"]{color:#8b610c}
-#code-source-preview{margin:6px 0 0;position:relative;max-height:190px;min-height:60px;overflow:auto;white-space:pre-wrap;overflow-wrap:anywhere;padding:8px;border-radius:8px;font:11px/1.8 'DM Mono';background:var(--bg)}
-#code-source-preview mark{background:#ffe391;color:#211d34;border-radius:3px}
 .code-source-related{background:#eae1ff;color:#34236a;border-bottom:1px solid #7257ba;border-radius:2px}
 .code-mode .canvas-wrap > :not(.code-surface):not(.code-zoom):not(#play-panel){display:none!important}
 .code-mode #inspector-content,.code-mode .breadcrumbs > :not(.code-crumb),.code-mode .canvas-footer > :not(.code-runtime-status):not(.code-graph-stats){display:none}
@@ -872,3 +869,9 @@ dialog::backdrop{background:#211d3466}
 .code-type-fields{position:absolute;font:11px 'DM Mono';color:var(--muted);white-space:nowrap}
 .code-type-deriving{margin:0 16px 12px;font:11px 'DM Mono';color:var(--accent-ink)}
 .code-type-empty{margin:24px;font:12px 'DM Sans';color:var(--muted)}
+
+/* ----- Highlights in the editor (a layer under the textarea) ----- */
+.code-input-wrap{position:relative;background:var(--panel)}
+.code-input-highlight{position:absolute;inset:0;margin:0;padding:9px 10px;font:11px/1.7 'DM Mono',monospace;tab-size:2;white-space:pre;overflow:hidden;color:transparent;pointer-events:none;box-sizing:border-box}
+.code-input-highlight mark{background:#ffe391;color:transparent;border-radius:3px}
+.code-input-highlight .code-source-related{background:#eae1ff;color:transparent;border-bottom:1px solid #7257ba}

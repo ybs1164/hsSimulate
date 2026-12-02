@@ -75,8 +75,8 @@ try {
     expect(await js(`document.querySelectorAll('.code-node[data-state="done"]').length === 3`), 'wrong visible completion nodes')
     expect(await js(`[...document.querySelectorAll('.code-node-value')].some(v => v.textContent === '= 8')`), 'returned value chip missing')
     await js(`[...document.querySelectorAll('.code-node')].find(n => n.querySelector('.code-node-name').textContent === 'add').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
-    expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'add 3 5'`), 'call span incorrect')
-    expect(await js(`Number(document.querySelector('#code-source-preview mark').dataset.start)`) === example.lastIndexOf('add 3 5'), 'wrong call offset')
+    expect(await js(`document.querySelector('.code-input-highlight mark')?.textContent === 'add 3 5'`), 'call span incorrect')
+    expect(await js(`Number(document.querySelector('.code-input-highlight mark').dataset.start)`) === example.lastIndexOf('add 3 5'), 'wrong call offset')
     // Real pointer resize of the code column.
     const r = await js(`(() => { const r = document.querySelector('.workspace-resizer').getBoundingClientRect(); return { x:r.x+4, y:r.y+100 } })()`)
     const oldWidth = await js(`document.querySelector('.sidebar').getBoundingClientRect().width`)
@@ -93,7 +93,7 @@ try {
     expect(await js(`document.querySelectorAll('.code-edge').length === 5`), 'parameter/ref/operator/output connections missing')
     expect(await js(`document.querySelector('#run').disabled`), 'function with parameters should not run directly')
     await js(`[...document.querySelectorAll('.code-node[data-kind="ref"]')].find(n => n.querySelector('.code-node-name').textContent === '↪ x').dispatchEvent(new MouseEvent('click', { bubbles: true }))`)
-    expect(await js(`document.querySelector('#code-source-preview mark')?.textContent === 'x'`), 'parameter occurrence span incorrect')
+    expect(await js(`document.querySelector('.code-input-highlight mark')?.textContent === 'x'`), 'parameter occurrence span incorrect')
     await shot('source-add-definition.png')
   })
   await check('stale code cancels results/highlights; all failed conversions preserve the last successful graph; drafts autosave', async () => {
@@ -110,7 +110,7 @@ try {
       expect((await js(`document.querySelector('#code-status').textContent`)).includes(reason), 'wrong diagnostic: ' + reason)
       expect(JSON.parse(await savedCode()).source === text, 'the draft was not saved as typed')
       expect(await js(`document.querySelector('.code-graph-sheet').textContent`) === functions, 'last successful graph lost')
-      expect(await js(`document.querySelector('#run').disabled && !document.querySelector('#code-source-preview mark') && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'stale result or highlight remains')
+      expect(await js(`document.querySelector('#run').disabled && !document.querySelector('.code-input-highlight mark') && !document.querySelector('.code-result') && !document.querySelector('.code-node[data-state="done"]')`), 'stale result or highlight remains')
     }
   })
   await check('forward calls, renamed function, precedence and changed numbers; rapid run/switch/reconvert clears playback', async () => {
@@ -131,7 +131,7 @@ try {
     const saved = await savedCode()
     await reloadApp(js)
     expect(await savedCode() === saved, 'reload modified source storage')
-    expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && !!document.querySelector('.code-node') && !document.querySelector('.code-result, #code-source-preview mark, .code-node[data-state="done"]')`), 'restored transient result or lost source')
+    expect(await js(`document.querySelector('.code-crumb-name').textContent === 'ƒ result' && !!document.querySelector('.code-node') && !document.querySelector('.code-result, .code-input-highlight mark, .code-node[data-state="done"]')`), 'restored transient result or lost source')
   })
   await check('raw recursion/list/HOF cases 03–09 execute through the Worker with expected results',async()=>{
     const fixtures=new URL('../test/fixtures/source-complex/',import.meta.url)
@@ -149,7 +149,7 @@ try {
     expect(await js(`[...document.querySelectorAll('.code-node')].filter(n=>['loop','div'].includes(n.querySelector('.code-node-name').textContent)).every(n=>n.dataset.state==='idle')`),'dead branch was animated')
     await source('loop :: Int -> Int\nloop n = loop (n + 1)\nresult :: Int\nresult = loop 0');await click('#run');await waitResult('error')
     expect(await js(`document.querySelector('.code-result')?.textContent.includes('코드 실행 제한')`),'missing controlled work limit for runaway recursion')
-    expect(await js(`!!document.querySelector('#code-source-preview mark')`),'error has no source highlight')
+    expect(await js(`!!document.querySelector('.code-input-highlight mark')`),'error has no source highlight')
     await source('result :: Bool\nresult = (-7) `mod` 3 == 2');await click('#run');await waitResult('True')
     expect(await js(`document.querySelector('.code-result')?.dataset.result==='True'`),'Bool correction failed')
   })

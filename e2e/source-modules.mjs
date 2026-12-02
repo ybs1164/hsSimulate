@@ -58,8 +58,8 @@ async function pick(paths) {
 }
 const field = selector => js(`document.querySelector(${JSON.stringify(selector)})?.textContent`)
 const getValue = selector => js(`document.querySelector(${JSON.stringify(selector)})?.value`)
-const fileName = () => js(`document.querySelector('#code-source-preview').dataset.filename`)
-const mark = () => field('#code-source-preview mark')
+const fileName = () => js(`document.querySelector('#code-file-view').selectedOptions[0]?.textContent.split(' · ')[0]`)
+const mark = () => field('.code-input-highlight mark')
 const store = suffix => js(`localStorage.getItem(${JSON.stringify('hs-simulate:' + suffix)})`)
 const filesSaved = () => store('code-files:v1')
 const readStatus = condition => wait(`document.querySelector('#code-file-status').textContent.includes(${JSON.stringify(condition)})`, 'file status missing: ' + condition)
@@ -100,7 +100,7 @@ try {
   await js(`window.workerRuns=0;window.Worker=class extends Worker {constructor(...args){super(...args);window.workerRuns++}}`)
   expect(await js(`!document.querySelector('#code-tab, #manual-tab')`), 'the manual graph tab is still there')
   expect(await js(`document.querySelector('.sidebar').getBoundingClientRect().width`) >= 300, 'code editor default is too narrow')
-  expect(await js(`getComputedStyle(document.querySelector('.project-menu')).display!=='none' && !document.querySelector('#code-preview-details').open`), 'project menu missing or preview expanded')
+  expect(await js(`getComputedStyle(document.querySelector('.project-menu')).display!=='none'`), 'project menu missing')
   const single = 'result :: Int\nresult = 6 * 7'
   await edit(single); await convert(); await run('42', 'paste')
   const old = await store('code-document:v1')
@@ -110,7 +110,7 @@ try {
   await pick([utf]); await readStatus('1개')
   expect(await getValue('#code-input') === single, 'BOM/CRLF not normalized in textarea')
   await convert(); await run('42', 'single')
-  expect((await field('#code-preview-version')).includes('v1') && await js(`!document.querySelector('#code-preview-details').open`), 'collapsed source version missing')
+  expect(await js(`!document.querySelector('#code-preview-details, #code-source-preview') && !!document.querySelector('.code-input-highlight')`), 'the converted-source preview is back, or the editor highlight layer is missing')
   await pick([unreadable]); await readStatus('UTF-8')
   expect(await getValue('#code-input') === single && await js(`document.querySelector('.code-result').dataset.result`) === '42', 'bad read changed active document')
   await pick([]); expect(await getValue('#code-input') === single, 'cancel discarded active source')

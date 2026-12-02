@@ -142,7 +142,7 @@ try {
     for(const fn of doc.functions){
       await select(fn.name)
       const def=doc.locations[fn.id]
-      expect(await js(`document.querySelector('#code-source-preview mark')?.textContent`)===raw.slice(def.start,def.end),'definition highlight differs')
+      expect(await js(`document.querySelector('.code-input-highlight mark')?.textContent`)===raw.slice(def.start,def.end),'definition highlight differs')
       const bodies=[{id:fn.id},...fn.equations],allIds=[],allEdges=[]
       for(const [index,b] of bodies.entries()){
         const g=doc.functionBodies[b.id],tree=id=>{
@@ -161,7 +161,7 @@ try {
           if(loc.calleeSpan)expect(raw.slice(loc.calleeSpan.start,loc.calleeSpan.end)===n.label,'call-name span mismatch')
           await pointer(`.code-node[data-code-node=${JSON.stringify(id)}]`)
           expect(await js(`(()=>{const n=document.querySelector(${JSON.stringify(`.code-node[data-code-node=${JSON.stringify(id)}]`)}).getBoundingClientRect(),s=document.querySelector('.code-surface').getBoundingClientRect();return n.bottom>s.top&&n.top<s.bottom})()`),'node selection lost its graph scroll position')
-          const mark=await js(`(()=>{const m=document.querySelector('#code-source-preview mark');return {text:m?.textContent,start:Number(m?.dataset.start),end:Number(m?.dataset.end),version:Number(m?.dataset.version)}})()`)
+          const mark=await js(`(()=>{const m=document.querySelector('.code-input-highlight mark');return {text:m?.textContent,start:Number(m?.dataset.start),end:Number(m?.dataset.end),version:Number(m?.dataset.version)}})()`)
           expect(mark.text===fragment&&mark.start===loc.start&&mark.end===loc.end&&mark.version===version,'node/source UI highlight differs '+id)
           ;(n.mounted||(n.target?[n.target]:n.source?[n.source]:[])).forEach(id=>{if(id)allEdges.push(`${g[id].label} → ${n.label}`)})
         }
@@ -171,7 +171,7 @@ try {
       const patterns=fn.equations.flatMap(eq=>eq.patterns)
       for(let i=0;i<patterns.length;i++){
         await js(`document.querySelectorAll('.code-pattern')[${i}].click()`)
-        expect(await js(`document.querySelector('#code-source-preview mark')?.textContent`)===patterns[i].text,'pattern selection span differs')
+        expect(await js(`document.querySelector('.code-input-highlight mark')?.textContent`)===patterns[i].text,'pattern selection span differs')
         expect(await js(`!document.querySelector('.code-selected')`),'pattern selection retained an unrelated node highlight')
       }
     }
@@ -194,7 +194,7 @@ try {
       row.value=(await evaluate(row.expected)).value
       const v=JSON.parse(await savedCode()).version,d=await compile(source,v),fn=d.functions.find(f=>f.name==='result'),body=d.functionBodies[fn.id],root=body[body.output.source]
       await pointer(`.code-node[data-code-node=${JSON.stringify(root.id)}]`)
-      expect(await js(`document.querySelector('#code-source-preview mark')?.textContent`)===row.expression,'variant original range differs')
+      expect(await js(`document.querySelector('.code-input-highlight mark')?.textContent`)===row.expression,'variant original range differs')
     })
   }
   const extras=[
@@ -233,13 +233,13 @@ try {
       'result :: Bool\nresult = foldl (+) True [1]',
       'result :: Int\nresult = "text"',
     ];row.diagnostics=[]
-    for(const raw of bad){const r=await paste(raw);expect(r.state==='error'&&/\d+행 \d+열/.test(r.message),'missing located diagnostic');row.diagnostics.push(r.message);expect(JSON.parse(await savedCode()).source===raw&&JSON.parse(await savedCode()).version===JSON.parse(before).version&&same(await allStorage(),project)&&same(await shape(),graph),'failed conversion changed the graph/store, or the draft was not saved');expect(await js(`document.querySelector('#run').disabled&&!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')`),'old result/highlight remains')}
+    for(const raw of bad){const r=await paste(raw);expect(r.state==='error'&&/\d+행 \d+열/.test(r.message),'missing located diagnostic');row.diagnostics.push(r.message);expect(JSON.parse(await savedCode()).source===raw&&JSON.parse(await savedCode()).version===JSON.parse(before).version&&same(await allStorage(),project)&&same(await shape(),graph),'failed conversion changed the graph/store, or the draft was not saved');expect(await js(`document.querySelector('#run').disabled&&!document.querySelector('.code-result')&&!document.querySelector('.code-input-highlight mark')`),'old result/highlight remains')}
     await shot('unsupported-10.png');await paste('result :: Int\nresult = 6 * 7');await evaluate('42')
   })
   await checkRow(report.extras,{name:'pattern mismatch error and correction'},async row=>{
     await paste('headL :: [Int] -> Int\nheadL (x:xs) = x\nresult :: Int\nresult = headL []');await select('result');await click('#run');await waitResult('error')
     expect(await js(`document.querySelector('.code-result').textContent.includes('headL')&&document.querySelector('.code-result').textContent.includes('패턴')`),'pattern failure not identified')
-    expect(await js(`!!document.querySelector('#code-source-preview mark')`),'pattern error source missing');await shot('pattern-mismatch.png')
+    expect(await js(`!!document.querySelector('.code-input-highlight mark')`),'pattern error source missing');await shot('pattern-mismatch.png')
     expect(await js(`document.querySelector('.code-result').textContent.includes('호출:')`),'pattern error has no call location')
     await paste('result :: Int\nresult = 42');await evaluate('42')
   })
@@ -250,7 +250,7 @@ try {
     await click('#run');await click('#code-convert');await sleep(300);expect(await js(`!document.querySelector('.code-result')`),'stale worker message after reconverting')
     await evaluate('[2,0,2]');const stored=await savedCode();await send('Page.reload');await sleep(800)
     expect(await savedCode()===stored&&same(await allStorage(),manualBaseline),'reload changed stored project/source')
-    expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('#code-source-preview mark')&&!document.querySelector('.code-node[data-state="done"]')`),'transient result restored')
+    expect(await js(`!document.querySelector('.code-result')&&!document.querySelector('.code-input-highlight mark')&&!document.querySelector('.code-node[data-state="done"]')`),'transient result restored')
   })
   report.complete=true;saveReport();expect(!errors.length,errors.join('\n'));console.log('Totals',report.originals.filter(r=>r.pass).length,'originals',report.variants.filter(r=>r.pass).length,'variants',report.extras.filter(r=>r.pass).length,'extras');process.exitCode=failures?1:0
 } catch (error) { console.error(error); process.exitCode = 1 }

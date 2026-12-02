@@ -70,7 +70,7 @@ try {
   await check('runtime error source and node, then edit, recovery and calculation stop',async()=>{
     await source('bad :: Int -> Int\nbad x = div 1 x\n'+resultText('bad 0'))
     await click('#run');await waitResult('error')
-    eq(await field('#code-source-preview mark'),'div 1 x','error origin')
+    eq(await field('.code-input-highlight mark'),'div 1 x','error origin')
     expect((await field('.code-graph-heading')).startsWith('bad ::'),'error graph does not show its origin')
     expect(await js(`[...document.querySelectorAll('.code-node[data-state="error"] + .code-node-strip .code-node-value')].some(v=>v.textContent==='오류')`),'error node has no 오류 chip')
     await shot('runtime-error-step.png')
