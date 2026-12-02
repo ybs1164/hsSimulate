@@ -26,6 +26,12 @@ export class SourceDocument {
       file.source = source
     } else this.text = source
     this.invalidate()
+    // The code is the project: a pasted draft is saved as typed, converted or not.
+    if (!this.files) this.persistDraft()
+  }
+  persistDraft() {
+    try { this.save({ source: this.text, version: this.document?.version || 1 }); this.storageError = false }
+    catch { this.storageError = true }
   }
   replaceFiles(incoming) {
     const next = new Map(this.files.map(file => [file.id, file]))

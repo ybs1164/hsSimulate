@@ -7,29 +7,23 @@ import { createSourceHistory, describeTraceValue } from './sourceHistory.js'
 import { addArgumentOrigin, addTraceInspector } from './sourceDebuggerPanel.js'
 import { renderSourceBody } from './sourceGraphView.js'
 import { typeChainHtml } from './sourceTypeChain.js'
+import { createTextHistory } from './sourceUndo.js'
 import { scopeName, sourceArgumentOrigin, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
-// Read-only analysis uses the existing Graph area, never loadProject/autosave.
-export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph, onNeedInput = () => {} }) {
+const NEW_SOURCE = 'main :: IO ()\nmain = putStrLn "Hello, Haskell!"\n'
+
+// The whole workspace: the Haskell source (left), its graph (middle) and the inspector (right).
+export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {} } = {}) {
   const workspace = document.querySelector('.workspace'), sidebar = workspace.querySelector('.sidebar')
-  const heading = sidebar.querySelector('.side-heading h1')
-  const manualTitle = heading.textContent
   const pasted = new SourceDocument({ save: data => localStorage.setItem(SOURCE_STORAGE_KEY, JSON.stringify(data)) })
   const imported = new SourceDocument({ fileMode: true, save: data => localStorage.setItem(SOURCE_FILES_STORAGE_KEY, JSON.stringify(data)) })
   const modeKey = 'hs-simulate:code-source-mode'
   let model = pasted, fileRequest = 0, draftTarget = null
-  let active = false, selectedNode = null, calculating = false, generation = 0, stdin = null
+  let selectedNode = null, calculating = false, generation = 0, stdin = null
   const runner=createSourceRunner()
   const show=formatSourceValue
-  const manual = document.createElement('div')
-  manual.className = 'code-manual-tools'
-  ;[...sidebar.children].filter(el => !el.matches('.side-heading, .workspace-resizer')).forEach(el => manual.append(el))
-  const tabs = document.createElement('div')
-  tabs.className = 'code-mode-tabs'; tabs.setAttribute('role', 'tablist'); tabs.setAttribute('aria-label', 'Workspace 모드')
-  tabs.innerHTML = '<button id="code-tab" type="button" role="tab" aria-controls="code-pane" aria-selected="false">코드</button><button id="manual-tab" type="button" role="tab" aria-controls="manual-tools" aria-selected="true">수동 그래프</button>'
-  manual.id = 'manual-tools'; manual.setAttribute('role', 'tabpanel'); manual.setAttribute('aria-labelledby', 'manual-tab')
   const pane = document.createElement('section')
-  pane.className = 'code-pane'; pane.id = 'code-pane'; pane.hidden = true; pane.setAttribute('role', 'tabpanel'); pane.setAttribute('aria-labelledby', 'code-tab')
+  pane.className = 'code-pane'; pane.id = 'code-pane'
   pane.innerHTML = `<div class="code-editor">
       <div class="code-file-controls">
         <button type="button" class="tool-button" id="code-paste-mode">붙여넣기</button>
@@ -54,7 +48,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     </details>
     <details id="code-support"><summary>지원 범위와 제한</summary><p>정의는 한 줄씩, 모든 정의에 구체적인 Int/Bool/Char/String·리스트·함수·IO 시그니처가 필요합니다. main :: IO ()는 IO 런타임이 실행하고 표준 출력을 보여 줍니다: putStrLn·putStr·print·show·return·pure, (&gt;&gt;)·(&gt;&gt;=)·$, 문자열 "…"·문자 'c'·()를 지원합니다(getLine 입력·do 블록은 미지원). 정수·True/False·+ − *·비교·&amp;&amp;·||·if then else·abs/div/mod·백틱 호출·괄호·변수·자기/상호 재귀·빈 줄·-- 주석을 지원합니다. 리스트([Int]·[Bool], 중첩 가능), :·++, 순서 있는 []·[x]·(x:xs)·변수·_ 패턴, 함수 값·부분 적용, map/filter/지연 foldl, 오른쪽 연산자 섹션(< pivot)을 지원합니다. 정의의 인자는 전부 명시합니다. 음수 인자는 (-2)처럼 괄호로 감싸세요.</p><p>사용자가 선택한 UTF-8 .hs 파일만 불러옵니다. 파일당 40,000자, 전체 120,000자, 파일 12개까지 지원합니다. 로컬 module·export·import·qualified·as와 함수/값 목록을 지원합니다. 명시적 Prelude import·hiding·재내보내기·순환 모듈·외부 라이브러리·do 블록·getLine·파일 IO·튜플·가드·let/where·사용자 data·사용자 다형 시그니처는 미지원입니다. 모든 중간 계산은 ±9007199254740991 이내여야 합니다. Graph JS 실행이며 GHC 실행이 아닙니다. 호출 깊이 48·평가 깊이 128, 함수/노드/리스트 검사 각 6,000회, 계산 1.5초(Worker 강제 종료 4초), 노드 기록 20,000개가 상한입니다. 탐색 기록은 최대 4,000단계와 값 참조 10,000개까지 보관하며 초과분은 생략합니다. 리스트 표시는 앞 100개·총 300개·중첩 8단계까지만 요구하며, 나머지는 강제로 계산하지 않고 …로 표시합니다. 계산 한도를 넘으면 오류로 중단합니다. 계산 중단과 기록 재생 중단은 별개입니다.</p><p>분석 문서는 수동 프로젝트와 별도 저장됩니다. 생성 그래프는 읽기 전용이며 원문으로의 역변환은 없습니다.</p></details>
     `
-  sidebar.querySelector('.side-heading').after(tabs, manual, pane)
+  sidebar.querySelector('.side-heading').after(pane)
   const input = pane.querySelector('textarea'), status = pane.querySelector('#code-status'), preview = pane.querySelector('pre')
   const fileInput = pane.querySelector('#code-file-input'), fileView = pane.querySelector('#code-file-view')
   const moduleSelect = pane.querySelector('#code-module'), fileStatus = pane.querySelector('#code-file-status')
@@ -66,12 +60,12 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   stopButton.id = 'code-stop'
   stopButton.className = 'tool-button'
   stopButton.textContent = '중단'
-  stopButton.hidden = true
   stopButton.disabled = true
   document.querySelector('#run').after(stopButton)
+  document.querySelector('#run').onclick = () => evaluate()
   const surface = document.createElement('div')
-  surface.className = 'code-surface'; surface.hidden = true
-  // The function's signature, as the manual graph's signature card: `name :: A ▸ B`.
+  surface.className = 'code-surface'
+  // The function's signature card: `name :: A ▸ B`.
   surface.innerHTML = `<div class="code-graph-heading"></div>
     <div class="code-graph-sheet"></div>`
   const graphHeading = surface.querySelector('.code-graph-heading'), graphSheet = surface.querySelector('.code-graph-sheet')
@@ -82,10 +76,9 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     if (event.key === 'Escape') clearNodeSelection()
   })
   document.querySelector('.canvas-wrap').append(surface)
-  // The manual graph's zoom control, for the code graph.
+  // Zoom control for the graph.
   const zoomControl = document.createElement('div')
   zoomControl.className = 'zoom-control code-zoom'
-  zoomControl.hidden = true
   zoomControl.innerHTML = '<button type="button" id="code-zoom-out" aria-label="축소">−</button><span id="code-zoom-level">100%</span><button type="button" id="code-zoom-in" aria-label="확대">+</button><button type="button" id="code-fit" aria-label="화면에 맞추기" title="화면에 맞추기">⌗</button>'
   document.querySelector('.canvas-wrap').append(zoomControl)
   let zoom = 1
@@ -102,20 +95,19 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     setZoom(Math.min(1.5, surface.clientWidth / width, (surface.clientHeight - graphHeading.offsetHeight) / height))
     surface.scrollTo(0, 0)
   }
-  const inspector = document.createElement('div'); inspector.className = 'code-inspector'; inspector.hidden = true
+  const inspector = document.createElement('div'); inspector.className = 'code-inspector'
   document.querySelector('.inspector').append(inspector)
-  const stats = document.createElement('span'); stats.className = 'code-graph-stats'; stats.hidden = true
-  const summary = document.createElement('span'); summary.className = 'code-runtime-status'; summary.hidden = true; summary.setAttribute('role', 'status'); summary.setAttribute('aria-live', 'polite')
+  const stats = document.createElement('span'); stats.className = 'code-graph-stats'
+  const summary = document.createElement('span'); summary.className = 'code-runtime-status'; summary.setAttribute('role', 'status'); summary.setAttribute('aria-live', 'polite')
   document.querySelector('.canvas-footer').append(stats, summary)
-  // `← 코드 / ƒ name · 호출 #n`, as the manual graph's `← 최상위 그래프 / ƒ main`.
-  const crumb = document.createElement('span'); crumb.className = 'code-crumb'; crumb.hidden = true
+  // `← 코드 / ƒ name · 호출 #n`.
+  const crumb = document.createElement('span'); crumb.className = 'code-crumb'
   crumb.innerHTML = '<button type="button" class="crumb-back code-crumb-back">← 코드</button><span aria-hidden="true">/</span><b class="code-crumb-name"></b><span class="code-crumb-call" hidden></span>'
   document.querySelector('.breadcrumbs').append(crumb)
   const crumbBack = crumb.querySelector('.code-crumb-back'), crumbName = crumb.querySelector('.code-crumb-name'), crumbCall = crumb.querySelector('.code-crumb-call')
   crumbBack.onclick = goBack
   const history = createSourceHistory(showStep)
-  const savedDisabled = new Map(), viewPositions = new Map()
-  const commands = [...document.querySelectorAll('#undo, #redo, #back-graph, .project-menu button, .project-menu select')]
+  const viewPositions = new Map()
   let frameId = null, selectedCallId = null, graphOwner = null, step = null
   let renderedOwner = null, renderedDoc = null, bodyViews = []
   const current = () => model.document?.functions.find(f => f.id === model.selected)
@@ -193,7 +185,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     renderSource(); renderInspector(); renderPlayback()
   }
   function showStep() {
-    if (!active || !model.document) return
+    if (!model.document) return
     const event = history.event
     const root = history.childCalls(0).next().value
     selectedCallId = event?.callId || (event?.kind === 'finish' ? root?.callId : null)
@@ -246,6 +238,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
 
   function syncFileView() {
     input.value = model.draft
+    syncHistory()
     fileView.value = model.fileId || ''
     const filename = model.files?.find(file => file.id === model.fileId)?.name
     pane.querySelector('#code-input-label').textContent = filename ? `편집 원문 · ${filename}` : '편집 원문 · Haskell'
@@ -287,11 +280,9 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
       const duplicates = loaded.filter(file => imported.files.some(previous => previous.id === file.id))
       if (duplicates.length && !window.confirm(`${duplicates.map(file => file.name).join(', ')}의 현재 편집 내용을 선택한 파일로 교체할까요?`)) return
       imported.replaceFiles(loaded)
-      if (active) {
-        clear()
-        chooseSource(imported)
-        syncFileView()
-      }
+      clear()
+      chooseSource(imported)
+      syncFileView()
       reportFiles(`${loaded.length}개 파일을 읽었습니다. 그래프로 변환하세요.`)
     } catch (error) {
       if (request === fileRequest) reportFiles(error.message, true)
@@ -332,42 +323,23 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
   }
   previewDetails.addEventListener('toggle', () => { if (previewDetails.open) scrollPreview() })
 
-  function mode(value) {
-    if (active === value) return
-    clear(); model.result = model.highlight = null
-    active = value
-    if (active) onEnter()
-    workspace.classList.toggle('code-mode', active)
-    heading.textContent = active ? 'Haskell 코드 분석' : manualTitle
-    stopButton.hidden = !active
-    document.querySelector('.project-menu').open = false
-    document.querySelector('.mobile-tabs [data-view="sidebar"]').textContent = active ? '코드' : '블록'
-    onLayoutChange(active)
-    manual.hidden = active; pane.hidden = !active; surface.hidden = !active; inspector.hidden = !active; summary.hidden = !active; crumb.hidden = !active
-    zoomControl.hidden = !active; stats.hidden = !active
-    tabs.querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', String((b.id === 'code-tab') === active)))
-    for (const button of commands) {
-      if (active) { savedDisabled.set(button, button.disabled); button.disabled = true }
-      else button.disabled = savedDisabled.get(button)
-    }
-    if (active) { syncFileView(); render() }
-    else onLeave()
-  }
-  tabs.querySelector('#code-tab').onclick = () => mode(true)
-  tabs.querySelector('#manual-tab').onclick = () => mode(false)
-  tabs.addEventListener('keydown', event => {
-    if (!['ArrowLeft', 'ArrowRight'].includes(event.key)) return
-    event.preventDefault(); mode(!active); tabs.querySelector(active ? '#code-tab' : '#manual-tab').focus()
-  })
-  // Existing global edit shortcuts must never mutate the hidden manual graph.
   window.addEventListener('keydown', event => {
-    if (!active) return
     if ((event.ctrlKey || event.metaKey) && event.key === 'Enter') { event.preventDefault(); evaluate() }
   })
-  input.addEventListener('input', () => { clear(); model.edit(input.value); render() })
-  pane.querySelector('#code-convert').onclick = () => {
+  // One undo history over the source text (typing, graph edits, templates).
+  const textHistory = createTextHistory('')
+  let historyKey = null
+  const undoButton = document.querySelector('#undo'), redoButton = document.querySelector('#redo')
+  function syncHistory() {
+    const key = model === pasted ? 'paste' : model.fileId
+    if (key !== historyKey) { historyKey = key; textHistory.reset(model.draft) }
+    undoButton.disabled = !textHistory.canUndo
+    redoButton.disabled = !textHistory.canRedo
+  }
+  function convertNow() {
     clear()
-    if (model.convert(undefined, true, model.files ? (moduleSelect.value || model.moduleName) : undefined) && model.files) {
+    const ok = model.convert(undefined, true, model.files ? (moduleSelect.value || model.moduleName) : undefined)
+    if (ok && model.files) {
       draftTarget = null
       if (!model.storageError) {
         try { localStorage.setItem(modeKey, 'files') } catch { /* file data is already saved */ }
@@ -375,19 +347,68 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     }
     reportFiles('')
     render()
+    return ok
   }
+  /** Replace the source with `text` (one undo step) and convert it. */
+  function applySource(text, { record = true, convert = true } = {}) {
+    if (record) textHistory.push(text)
+    clear()
+    model.edit(text)
+    input.value = text
+    syncHistory()
+    return convert ? convertNow() : (render(), false)
+  }
+  undoButton.onclick = () => { if (textHistory.canUndo) applySource(textHistory.undo(), { record: false }) }
+  redoButton.onclick = () => { if (textHistory.canRedo) applySource(textHistory.redo(), { record: false }) }
+  window.addEventListener('keydown', event => {
+    if (!(event.ctrlKey || event.metaKey) || event.altKey) return
+    const key = event.key.toLowerCase()
+    if (key === 'z' || key === 'y') {
+      event.preventDefault()
+      ;(key === 'y' || event.shiftKey ? redoButton : undoButton).click()
+    }
+  })
+  input.addEventListener('input', () => { clear(); model.edit(input.value); textHistory.push(input.value, { typing: true }); syncHistory(); render() })
+  pane.querySelector('#code-convert').onclick = convertNow
+
+  // The project menu: the code is the project.
+  const menu = document.querySelector('.project-menu-items')
+  menu.innerHTML = `<button type="button" class="tool-button" id="code-new" title="빈 main으로 시작 (실행 취소 가능)">✦ <span>새 코드</span></button>
+    <button type="button" class="tool-button" id="code-save" title="지금 코드를 .hs 파일로 내려받기">⤓ <span>코드 저장 (.hs)</span></button>
+    <button type="button" class="tool-button" id="code-open" title=".hs 파일을 편집기로 불러오기 (실행 취소 가능)">⤒ <span>코드 열기 (.hs)</span></button>
+    <input type="file" id="code-open-input" accept=".hs" hidden>`
+  menu.querySelector('#code-new').onclick = () => { chooseSource(pasted); applySource(NEW_SOURCE) }
+  menu.querySelector('#code-save').onclick = () => {
+    const name = model.files ? (model.files.find(file => file.id === model.fileId)?.name || 'Main.hs') : 'Main.hs'
+    const link = document.createElement('a')
+    link.href = URL.createObjectURL(new Blob([model.draft], { type: 'text/x-haskell' }))
+    link.download = name
+    link.click()
+    setTimeout(() => URL.revokeObjectURL(link.href), 1000)
+  }
+  const openInput = menu.querySelector('#code-open-input')
+  menu.querySelector('#code-open').onclick = () => openInput.click()
+  openInput.addEventListener('change', async () => {
+    const [file] = openInput.files
+    openInput.value = ''
+    if (!file) return
+    try {
+      const [loaded] = await readSelectedSourceFiles([file])
+      chooseSource(pasted)
+      applySource(loaded.source)
+    } catch (error) { reportFiles(error.message, true) }
+  })
   for (const [target, key] of [[pasted, SOURCE_STORAGE_KEY], [imported, SOURCE_FILES_STORAGE_KEY]]) {
     try { target.restore(JSON.parse(localStorage.getItem(key) || 'null')) }
-    catch { /* unreadable analysis storage cannot affect the manual project */ }
+    catch { /* unreadable storage leaves the example in place */ }
   }
   try { if (imported.files.length && localStorage.getItem(modeKey) !== 'paste') model = imported }
   catch { /* paste remains available even if storage is disabled */ }
   syncFileView()
 
   function refreshRunLabel() {
-    if (!active) return
     const button = document.querySelector('#run'), fn = current()
-    // As in the manual graph: an IO action is run (실행), a value is evaluated (평가).
+    // An IO action is run (실행), a value is evaluated (평가).
     const verb = fn?.signature.startsWith('IO ') ? '실행' : '평가'
     button.querySelector('span').textContent = fn ? `${verb} ${functionName(fn)}` : '값 없음'
     button.disabled = calculating || model.stale || !fn || fn.arity > 0
@@ -639,7 +660,6 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     }
     surface.style.scrollPaddingTop = `${graphHeading.offsetHeight + 12}px`
     renderCrumb()
-    if (!active) return
     stopButton.disabled=!calculating&&!stdin
     surface.dataset.calculating=String(calculating)
     const omitted = model.result?.debug?.omitted || 0
@@ -647,8 +667,9 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
     const valuesClipped = model.result?.debug?.valuesOmitted ? ' · 일부 값 생략' : ''
     const final = history.position === history.length ? model.result : null
     summary.textContent = stdin ? '입력 대기 중 (getLine) · 오른쪽 입력 칸에 한 줄을 입력하세요' : calculating ? 'Graph JS 평가 중 · 중단 가능' : model.stale ? '재변환 필요 · 이전 결과 표시 안 함' : final?.error ? `Graph JS 오류: ${final.error.message}${clipped}` : final ? `Graph JS 결과: ${show(final.value)}${sourceValueTruncated(final.value)?' · 표시 일부 생략':''}${clipped}${valuesClipped}` : 'Graph JS'
-  }  async function evaluate() {
-    if (!active || model.stale || !current() || current().arity) return
+  }
+  async function evaluate() {
+    if (model.stale || !current() || current().arity) return
     clear()
     const token=generation
     calculating=true; stdin=null; model.result=model.highlight=null; render()
@@ -668,5 +689,7 @@ export function initSourcePanel({ onEnter, onLeave, onLayoutChange, onShowGraph,
       }
     } else history.seek(history.length)
   }
-  return { get active() { return active }, refreshRunLabel, evaluate }
+  syncFileView()
+  render()
+  return { refreshRunLabel, evaluate }
 }

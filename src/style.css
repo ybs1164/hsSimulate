@@ -78,7 +78,6 @@ body{margin:0;min-width:1040px;min-width:0!important}
 .code-pane details{color:#767086}.code-pane summary{cursor:pointer}
 #code-preview-details{border:1px solid var(--line);border-radius:9px;padding:6px 8px}
 #code-error-location[hidden],#code-stop[hidden]{display:none}
-.code-mode .project-menu,.code-mode #undo,.code-mode #redo{display:none}
 .code-mode .toolbar-actions{max-width:100%}
 .code-mode #run span{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .code-patterns{display:flex;flex-wrap:wrap;gap:6px;padding:10px 14px 0}.code-patterns button{font-family:'DM Mono',monospace}
