@@ -145,6 +145,9 @@ body{margin:0;min-width:1040px;min-width:0!important}
 .code-node-value[data-state="error"]{background:#fde2e5;color:#8f1c2b}
 .code-stale .code-graph-sheet{opacity:.5}
 .code-inspector{font-size:12px;line-height:1.8;overflow:auto;padding-bottom:20px}.code-inspector h2{font-size:15px;overflow-wrap:anywhere}.code-inspector pre{padding:12px;background:var(--bg);border:1px solid var(--line);border-radius:10px;white-space:pre-wrap;overflow-wrap:anywhere;font:12px/1.7 'DM Mono'}
+.code-hls{margin:12px 0;border-top:1px solid var(--line);padding-top:8px;overflow-wrap:anywhere}
+.code-hls h3{margin:0;font-size:12px}
+.code-hls-type,.code-hls-definition-status{margin:6px 0}
 .code-result{font-weight:600;color:var(--accent-ink);padding:12px 8px;background:var(--accent-soft);border-radius:10px;overflow-wrap:anywhere}
 .canvas-footer>.code-runtime-status{display:block;margin-left:auto;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font:10px 'DM Mono';color:var(--ink)}
 .code-mode .canvas-footer>.code-runtime-status:not([hidden]){display:block}

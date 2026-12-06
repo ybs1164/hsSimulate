@@ -25,7 +25,10 @@ export function lowerProgram(program, version, builtinArity) {
   const bindingReferences = new Map()
   const definitionId = (key) => `code:${version}:${key}`
   const fileOf = (g) => g.file
-  const at = (g, span) => ({ ...span, fileId: fileOf(g).id, version })
+  const at = (g, span) => {
+    const { id: fileId, uri, documentVersion } = fileOf(g)
+    return { ...span, fileId, version, ...(uri && { uri, documentVersion }) }
+  }
   const builtinNode = (id) => {
     const nodeId = `code:op:${id}`
     if (!nodes[nodeId]) {
@@ -91,9 +94,10 @@ export function lowerProgram(program, version, builtinArity) {
         return id
       }
       function call(callee, labelText, args, e, extra = {}) {
-        return put({ type: 'function', sourceFunctionId: callee, label: labelText, params: args.map(() => ''), mounted: args, paramScopes: args.map(() => 'local'), resultType: label(e.type), ...extra.node }, e.span, 'call', extra.loc || {})
+        const loc = { ...extra.loc, ...(e.nameSpan && { calleeNameSpan: at(g, e.nameSpan) }) }
+        return put({ type: 'function', sourceFunctionId: callee, label: labelText, params: args.map(() => ''), mounted: args, paramScopes: args.map(() => 'local'), resultType: label(e.type), ...extra.node }, e.span, 'call', loc)
       }
-      function localValue(v, span, written = true) {
+      function localValue(v, span, written = true, nameSpan) {
         const entry = scope.get(v.id)
         if (!entry) throw new Error(`unbound local ${v.name}`)
         if (entry.param) return refTo(entry.param, span, v, written)
@@ -103,7 +107,7 @@ export function lowerProgram(program, version, builtinArity) {
           delete entry.pending
         }
         if (entry.value !== undefined) return refTo(entry.value, span, v, written)
-        return closureOf(entry.fn, [], { span, type: v.type || v.scheme?.type }, v.name)
+        return closureOf(entry.fn, [], { span, nameSpan, type: v.type || v.scheme?.type }, v.name)
       }
       /** A call node to a lifted function: its captures, then `args`, the rest open. */
       function closureOf(fnInfo, args, e, name) {
@@ -135,7 +139,7 @@ export function lowerProgram(program, version, builtinArity) {
             const text = lit.type === 'int' ? String(lit.value) : String(lit.value)
             return put({ type: 'number', label: text, value: text, typeLabel: label(e.type) }, e.span, 'literal')
           }
-          case 'local': return localValue(e.v, e.span)
+          case 'local': return localValue(e.v, e.span, true, e.nameSpan)
           case 'ref': return refNode(e.ref, e)
           case 'app': {
             const args = []
@@ -148,7 +152,7 @@ export function lowerProgram(program, version, builtinArity) {
               const arity = nodes[target].params.length - captures.length
               const now = args.slice(0, Math.max(0, arity))
               const extra = args.slice(now.length)
-              const shape = { span: e.span, type: extra.length ? null : e.type }
+              const shape = { span: e.span, nameSpan: head.nameSpan, type: extra.length ? null : e.type }
               let node = captures.length
                 ? closureOf(scope.get(head.v.id).fn, now.map(expr), shape, name)
                 : call(target, name, now.map(expr), shape, head.c === 'ref' && head.ref.kind === 'global' ? { loc: { targetDefinition: target, calleeSpan: at(g, head.span) } } : {})
@@ -156,7 +160,7 @@ export function lowerProgram(program, version, builtinArity) {
               if (extra.length) graph[node].resultType = label(e.type)
               return node
             }
-            return call(builtinNode('apply'), '$', [expr(e.fn), expr(e.arg)], e)
+            return call(builtinNode('apply'), '$', [expr(e.fn), expr(e.arg)], { ...e, nameSpan: head.nameSpan })
           }
           case 'lam': {
             const fnId = lifted('λ')
@@ -200,7 +204,7 @@ export function lowerProgram(program, version, builtinArity) {
           case 'rsection': {
             if (e.op.c === 'ref') {
               const target = calleeOf(e.op.ref)
-              return call(target, e.op.ref.name, [null, expr(e.arg)], e)
+              return call(target, e.op.ref.name, [null, expr(e.arg)], { ...e, nameSpan: e.op.nameSpan })
             }
             return call(builtinNode('flipF'), 'flip', [expr(e.op), expr(e.arg), null], e)
           }

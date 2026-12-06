@@ -12,18 +12,23 @@ import { SOURCE_TEMPLATES } from './sourceTemplates.js'
 import { buildPlayerHtml, PLAYER_MODULES } from './exportHtml.js'
 import { elaborationData } from './typedEvaluator.js'
 import { createLibrary, DECLARATION_TEMPLATES } from './sourceLibrary.js'
-import { compileSource, compileSourceFiles, sourceEnvironment } from './sourceGraph.js'
+import { compileExternalSource, compileSource, compileSourceFiles, sourceEnvironment } from './sourceGraph.js'
+import { locateSourceError, SourceError } from './sourceError.js'
 import { EditError, addDefinition, addParameter, connect as connectNodes, deleteNode, fillSlot, setSignature, slotRange, wrapNode } from './sourceEdit.js'
 import { scopeName, sourceBinding, sourceBindingRanges } from './sourceScope.js'
 
 const unversioned = id => id?.replace(/^code:\d+:/, '')
 const NEW_SOURCE = 'main :: IO ()\nmain = putStrLn "Hello, Haskell!"\n'
+const editorText = source => source.replace(/\r\n?/g, '\n')
 
 // The whole workspace: the Haskell source (left), its graph (middle) and the inspector (right).
 export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {} } = {}) {
   const workspace = document.querySelector('.workspace'), sidebar = workspace.querySelector('.sidebar')
   const pasted = new SourceDocument({ save: data => localStorage.setItem(SOURCE_STORAGE_KEY, JSON.stringify(data)) })
   const imported = new SourceDocument({ fileMode: true, save: data => localStorage.setItem(SOURCE_FILES_STORAGE_KEY, JSON.stringify(data)) })
+  const native = new SourceDocument({ fileMode: true, compileFiles: compileExternalSource })
+  const host = window.hsSimulateHost
+  let nativeRevision = -1, nativeSession = -1, detachedSession = -1, nativePending = false, hlsRequestId = 0
   const modeKey = 'hs-simulate:code-source-mode'
   let model = pasted, fileRequest = 0, draftTarget = null
   let selectedNode = null, calculating = false, generation = 0, stdin = null
@@ -221,6 +226,13 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     const doc = model.document
     const binding = sourceBinding(doc, bodyId, node.id, history.calls.get(frameId))
     selectedNode = { bodyId, node, binding }
+    const range = node.type === 'function' && doc.locations[key]?.calleeNameSpan
+    if (model === native && range?.uri) {
+      const { uri, documentVersion, start, end } = range
+      const symbol = doc.files.find(file => file.id === range.fileId)?.source.slice(start, end)
+      selectedNode.hls = { uri, documentVersion, start, end, symbol }
+      askHls('hover')
+    }
     const declaration = binding && node.sourceDeclarationId === binding.declaration.id && !node.sourceBindingId
     highlight(declaration ? { ...binding.declaration.range, kind: 'declaration' }
       : doc.locations[node.id === 'output' ? `${bodyId}:output` : key])
@@ -250,6 +262,10 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   function chooseSource(next) {
     if (model !== next) {
+      if (model === native) {
+        detachedSession = nativeSession
+        host.postMessage({ type: 'detachSource', session: nativeSession })
+      }
       clear()
       model.result = model.highlight = null
       model = next
@@ -260,6 +276,54 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       } catch { /* mode preference is optional */ }
     }
     render()
+  }
+  function receiveHostMessage(event) {
+    const message = event.detail
+    if (!message || !Number.isSafeInteger(message.revision) || message.revision < nativeRevision) return
+    if (message.type === 'hlsResult') {
+      const result = selectedNode?.hls?.[message.action]
+      if (model !== native || message.revision !== nativeRevision || !result || result.requestId !== message.requestId) return
+      Object.assign(result, { status: message.status, text: message.text, message: message.message })
+      renderInspector()
+      return
+    }
+    if (!['sourcePending', 'sourceParsed', 'sourceError'].includes(message.type)) return
+    if (!Number.isSafeInteger(message.session) || message.session <= detachedSession) return
+    if (message.revision === nativeRevision && (model !== native || !nativePending)) return
+    const { uri, documentVersion, text, name } = message
+    if (typeof uri !== 'string' || typeof text !== 'string' || typeof name !== 'string') return
+
+    clear()
+    model = native
+    nativeRevision = message.revision
+    nativeSession = message.session
+    nativePending = message.type === 'sourcePending'
+    typeView = false
+    native.invalidate()
+    native.document = null
+    native.selected = native.moduleName = null
+    const entry = { id: uri, uri, documentVersion, source: text, name, parsed: message.parsed }
+    native.files = [entry]
+    native.viewed = uri
+    if (message.type === 'sourceParsed') {
+      native.files = (message.files || [entry]).map(file => ({ ...file, id: file.uri }))
+      native.convert(nativeRevision, false)
+      if (native.error?.fileId) native.viewFile(native.error.fileId)
+    } else if (message.type === 'sourceError') {
+      const error = message.error
+      const failed = error.uri && error.uri !== uri && typeof error.source === 'string'
+        ? { id: error.uri, uri: error.uri, source: error.source, name: error.name || error.uri }
+        : entry
+      if (failed !== entry) native.files.push(failed)
+      native.viewed = failed.id
+      native.error = error.span
+        ? locateSourceError(new SourceError(error.stage, error.message, failed.source, error.span), failed)
+        : error
+    }
+    reportFiles('')
+    syncFileView()
+    render()
+    if (message.type === 'sourceParsed' && !native.stale) onShowGraph()
   }
   pane.querySelector('#code-paste-mode').onclick = () => { reportFiles(''); chooseSource(pasted) }
   pane.querySelector('#code-files-mode').onclick = () => { reportFiles(''); chooseSource(imported) }
@@ -315,7 +379,8 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     if (!error?.span) return
     if (model.viewFile(error.fileId)) syncFileView()
     input.focus()
-    input.setSelectionRange(error.span.start, error.span.end)
+    const source = model.draft
+    input.setSelectionRange(editorText(source.slice(0, error.span.start)).length, editorText(source.slice(0, error.span.end)).length)
   }
   // The highlight layer scrolls with the code over it.
   // It covers only the editor's visible text area (its scrollbars excluded), so both scroll alike.
@@ -337,10 +402,11 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   function syncHistory() {
     const key = model === pasted ? 'paste' : model.fileId
     if (key !== historyKey) { historyKey = key; textHistory.reset(model.draft) }
-    undoButton.disabled = !textHistory.canUndo
-    redoButton.disabled = !textHistory.canRedo
+    undoButton.disabled = model === native || !textHistory.canUndo
+    redoButton.disabled = model === native || !textHistory.canRedo
   }
   function convertNow() {
+    if (model === native) return false
     clear()
     const ok = model.convert(undefined, true, model.files ? (moduleSelect.value || model.moduleName) : undefined)
     if (ok && model.files) {
@@ -372,7 +438,10 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       ;(key === 'y' || event.shiftKey ? redoButton : undoButton).click()
     }
   })
-  input.addEventListener('input', () => { clear(); model.edit(input.value); textHistory.push(input.value, { typing: true }); syncHistory(); render() })
+  input.addEventListener('input', () => {
+    if (model === native) return
+    clear(); model.edit(input.value); textHistory.push(input.value, { typing: true }); syncHistory(); render()
+  })
   pane.querySelector('#code-convert').onclick = convertNow
 
   // The project menu: the code is the project.
@@ -436,6 +505,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   function renderStatus() {
     const errorLabel = { syntax: '구문 오류', names: '이름 오류', types: '타입 오류', support: '미지원', dependency: '모듈 의존성 오류', range: '범위 오류' }[model.error?.stage]
     status.textContent = model.error ? [model.document && '재변환 필요', errorLabel, model.error.message].filter(Boolean).join(' · ')
+      : model === native ? (nativePending ? 'VS Code 원문을 Haskell 파서로 분석 중…' : 'VS Code 원문 · Haskell JSON')
       : model.stale ? (model.document ? `재변환 필요 · 아래 그래프는 이전 v${model.document.version}입니다` : model.files ? '.hs 파일을 선택하고 변환하세요.' : '코드를 붙여 넣고 변환하세요')
         : ''
     if (model.storageError) status.append(`${status.textContent ? ' · ' : ''}브라우저 저장 실패. 현재 편집은 이 탭에 남아 있습니다.`)
@@ -449,9 +519,10 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     refreshRunLabel()
     renderStatus()
     const fileMode = Boolean(model.files)
+    const fromHost = model === native
     pane.querySelector('#code-paste-mode').setAttribute('aria-pressed', String(!fileMode))
-    pane.querySelector('#code-files-mode').setAttribute('aria-pressed', String(fileMode))
-    fileButton.hidden = !fileMode
+    pane.querySelector('#code-files-mode').setAttribute('aria-pressed', String(fileMode && !fromHost))
+    fileButton.hidden = !fileMode || fromHost
     pane.querySelector('#code-file-controls').hidden = !fileMode
     fileView.replaceChildren(...(model.files || []).map(file => {
       const name = model.sourceFile(file.id)?.moduleName || file.moduleName || '모듈 미확인'
@@ -468,8 +539,11 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
       modules.find(file => file.id === model.fileId)?.moduleName || modules[0]?.moduleName || ''
     moduleSelect.title = moduleSelect.selectedOptions[0]?.textContent || ''
     input.disabled = fileMode && !model.fileId
-    removeButton.disabled = input.disabled
-    pane.querySelector('#code-convert').disabled = input.disabled
+    input.readOnly = fromHost
+    removeButton.hidden = fromHost
+    removeButton.disabled = input.disabled || fromHost
+    pane.querySelector('#code-convert').hidden = fromHost
+    pane.querySelector('#code-convert').disabled = input.disabled || fromHost
     library.update(model.document, model.moduleName)
     renderSource(); renderGraph(); renderInspector(); renderPlayback()
   }
@@ -487,40 +561,83 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     layer.replaceChildren()
     fileView.title = fileView.selectedOptions[0]?.textContent || ''
     const file = model.sourceFile(), range = model.highlight
-    const source = input.value
-    if (!range || model.stale || !file || range.fileId !== file.id || source !== file.source) { layer.textContent = source + '\n'; syncLayer(); return }
-    const mark = document.createElement('mark'); mark.textContent = source.slice(range.start, range.end)
+    // A textarea displays LF, while native spans retain CRLF offsets for VS Code.
+    const source = model === native ? model.draft : input.value
+    if (!range || model.stale || !file || range.fileId !== file.id || source !== file.source) { layer.textContent = input.value + '\n'; syncLayer(); return }
+    const mark = document.createElement('mark'); mark.textContent = editorText(source.slice(range.start, range.end))
     mark.dataset.start = range.start; mark.dataset.end = range.end; mark.dataset.version = range.version
     mark.dataset.fileId = file.id
     const related = sourceBindingRanges(model.document, selectedNode?.binding)
       .filter(item => item.fileId === file.id && (item.end <= range.start || item.start >= range.end))
     let offset = 0
     for (const item of [...related, range].sort((a, b) => a.start - b.start)) {
-      layer.append(source.slice(offset, item.start))
+      layer.append(editorText(source.slice(offset, item.start)))
       if (item === range) layer.append(mark)
       else {
         const occurrence = document.createElement('span')
         occurrence.className = 'code-source-related'
         Object.assign(occurrence.dataset, { start: item.start, end: item.end })
-        occurrence.textContent = source.slice(item.start, item.end)
+        occurrence.textContent = editorText(source.slice(item.start, item.end))
         layer.append(occurrence)
       }
       offset = item.end
     }
-    layer.append(source.slice(offset) + '\n')
+    layer.append(editorText(source.slice(offset)) + '\n')
     // Bring the mark into view in the editor.
     const top = mark.offsetTop - layer.offsetTop, left = mark.offsetLeft
     if (top < input.scrollTop || top + mark.offsetHeight > input.scrollTop + input.clientHeight) input.scrollTop = Math.max(0, top - input.clientHeight / 3)
     if (left < input.scrollLeft || left > input.scrollLeft + input.clientWidth - 40) input.scrollLeft = Math.max(0, left - 40)
     syncLayer()
   }
-  // The inspector: the function on screen and its result — nothing else.
+  function askHls(action) {
+    const info = selectedNode?.hls
+    if (!info || model.stale || model !== native) return
+    const { uri, documentVersion, start, end } = info
+    const requestId = ++hlsRequestId
+    info[action] = { requestId, status: 'pending' }
+    host.postMessage({
+      type: action === 'hover' ? 'hlsHover' : 'hlsDefinition',
+      requestId, revision: nativeRevision, uri, documentVersion, start, end,
+    })
+  }
+  function renderHlsInfo() {
+    const info = selectedNode?.hls
+    if (!info) return
+    const section = document.createElement('section')
+    section.className = 'code-hls'
+    const label = document.createElement('h3')
+    label.textContent = `HLS 타입 · ${info.symbol || selectedNode.node.label}`
+    const value = document.createElement(info.hover.status === 'ok' ? 'pre' : 'p')
+    value.className = 'code-hls-type'
+    value.dataset.state = info.hover.status
+    value.setAttribute('role', 'status')
+    value.textContent = info.hover.status === 'pending' ? '타입 조회 중…'
+      : info.hover.text || info.hover.message || 'HLS가 타입을 반환하지 않았습니다.'
+    const button = document.createElement('button')
+    button.type = 'button'
+    button.id = 'code-hls-definition'
+    button.className = 'tool-button'
+    button.textContent = '정의로 이동'
+    button.disabled = info.definition?.status === 'pending' || info.hover.status === 'stale'
+    button.onclick = () => { askHls('definition'); renderInspector() }
+    section.append(label, value, button)
+    if (info.definition && info.definition.status !== 'ok') {
+      const status = document.createElement('p')
+      status.className = 'code-hls-definition-status'
+      status.setAttribute('role', 'status')
+      status.textContent = info.definition.status === 'pending' ? '정의 조회 중…'
+        : info.definition.message || 'HLS가 정의 위치를 반환하지 않았습니다.'
+      section.append(status)
+    }
+    inspector.append(section)
+  }
   function renderInspector() {
     inspector.replaceChildren()
     const heading = document.createElement('h2')
     // All user source is inserted as text, never HTML.
     heading.textContent = viewFunction() ? functionName(viewFunction()) : '코드'
     inspector.append(heading)
+    renderHlsInfo()
     // main is waiting for a line of input (getLine): its output so far, and where to type.
     if (stdin) {
       const label = document.createElement('label'); label.textContent = '표준 출력 (IO) · 입력 대기 중'
@@ -572,6 +689,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
    * compiles; the graph stays on the same function.
    */
   function applyEdit(bodyId, make) {
+    if (model === native) return false
     if (model.stale || calculating) { toast(calculating ? '실행이 끝난 뒤 고치세요.' : '코드를 먼저 그래프로 변환하세요.'); return false }
     const doc = model.document, fileId = fileOf(bodyId)
     if (model.files && fileId !== model.fileId && model.viewFile(fileId)) syncFileView()
@@ -591,6 +709,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   /** A whole-file edit of the code on screen (`make(source)`), kept only if it compiles. */
   function applyCodeEdit(make) {
+    if (model === native) return false
     if (calculating) { toast('실행이 끝난 뒤 고치세요.'); return false }
     const source = model.draft
     let next
@@ -603,7 +722,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   const library = createLibrary(document.createElement('div'), {
     insert(text) {
-      if (input.disabled) return
+      if (input.disabled || input.readOnly) return
       const start = input.selectionStart, end = input.selectionEnd
       const next = input.value.slice(0, start) + text + input.value.slice(end)
       clear(); model.edit(next); input.value = next
@@ -655,7 +774,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
     }
   }
   window.addEventListener('keydown', event => {
-    if (!['Delete', 'Backspace'].includes(event.key) || !selectedNode || event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return
+    if (model === native || !['Delete', 'Backspace'].includes(event.key) || !selectedNode || event.target.closest?.('input, textarea, select, [contenteditable="true"]')) return
     event.preventDefault()
     const { bodyId, node } = selectedNode
     applyEdit(bodyId, (d, s) => deleteNode(d, s, bodyId, node.id))
@@ -663,7 +782,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   /** The signature card's controls: edit the type, add a parameter. */
   function signatureControls(card, viewed) {
     const top = model.document.functions.some(fn => fn.id === viewed.id)
-    if (!top || model.stale) return
+    if (!top || model.stale || model === native) return
     const inline = (labelText, initial, onApply) => {
       const form = document.createElement('form'); form.className = 'code-inline-edit'
       const field = document.createElement('input'); field.value = initial; field.autocomplete = 'off'; field.spellcheck = false
@@ -743,7 +862,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         stale.textContent = '재변환 필요'
         graphHeading.append(stale)
       }
-    } else graphHeading.textContent = '코드를 변환하면 이곳에 그래프가 표시됩니다. 그래프를 고치면 코드가 다시 쓰여요.'
+    } else graphHeading.textContent = model === native ? 'VS Code 원문의 그래프가 이곳에 표시됩니다.' : '코드를 변환하면 이곳에 그래프가 표시됩니다. 그래프를 고치면 코드가 다시 쓰여요.'
     surface.classList.toggle('code-stale', model.stale)
     if (viewed?.id === renderedOwner && doc === renderedDoc) return
     if (renderedOwner) viewPositions.set(unversioned(renderedOwner), [surface.scrollLeft, surface.scrollTop])
@@ -760,7 +879,7 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
         selectedNode = null
         highlight({ ...pattern.span, kind: 'pattern', owner: bodyId })
         renderSource(); renderInspector(); renderPlayback()
-      }, openNode, model.stale ? null : bodyEditing(doc, id), blockLayout(id))
+      }, openNode, model.stale || model === native ? null : bodyEditing(doc, id), blockLayout(id))
       bodyViews.push(view)
       graphSheet.append(view.body)
     }
@@ -836,5 +955,6 @@ export function initSourcePanel({ onShowGraph = () => {}, onNeedInput = () => {}
   }
   syncFileView()
   render()
+  if (host) window.addEventListener('hs-simulate:host-message', receiveHostMessage)
   return { refreshRunLabel, evaluate }
 }

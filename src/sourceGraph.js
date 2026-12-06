@@ -30,7 +30,47 @@ export function compileSource(source,version=1){
 }
 export function compileSourceFiles(files,version=1){
   if (files.length !== 1 || files[0].id !== PASTED_SOURCE_ID) validateSourceFiles(files)
-  const program=checkProgram(files)
+  return compileProgram(files, version)
+}
+
+// Native VS Code documents come from the Haskell parser. This path never parses
+// the user source again: the existing checker and graph lowerer consume its AST.
+export function compileExternalSource(snapshots, version = 1) {
+  const files = snapshots.map(({ uri, name, source, documentVersion }) => ({ id: uri, uri, name, source, documentVersion }))
+  validateSourceFiles(files)
+  if (!files.length) throw new Error('분석할 VS Code 문서가 없습니다.')
+  const asts = new Map(files.map((file, index) => [file.id, externalAst(file, snapshots[index].parsed)]))
+  return compileProgram(files, version, asts)
+}
+
+function externalAst(file, parsed) {
+  const fail = (message, stage = 'syntax', span = { start: 0, end: 0 }) => { throw fileError(stage, message, file, span) }
+  const validSpan = span => Number.isInteger(span?.start) && Number.isInteger(span?.end) &&
+    span.start >= 0 && span.start <= span.end && span.end <= file.source.length
+  if (parsed?.version !== 1 || parsed.uri !== file.uri) fail('Haskell 파서 결과가 현재 파일과 일치하지 않습니다.')
+  if (parsed.error) {
+    const { stage, message, span } = parsed.error
+    fail(message, stage, validSpan(span) ? span : undefined)
+  }
+  const ast = structuredClone(parsed.ast)
+  if (!Array.isArray(ast?.imports) || !Array.isArray(ast?.decls)) fail('Haskell 파서 JSON 형식이 올바르지 않습니다.')
+  const pending = [ast]
+  while (pending.length) {
+    const item = pending.pop()
+    for (const [key, value] of Object.entries(item)) {
+      if ((key === 'span' || key.endsWith('Span')) && value != null && !validSpan(value)) fail('Haskell 파서가 파일 범위를 벗어난 위치를 반환했습니다.')
+      if (value && typeof value === 'object') pending.push(value)
+    }
+    if (item.type === 'int' && typeof item.value === 'string') {
+      if (!/^-?\d+$/.test(item.value)) fail('Haskell 파서가 유효하지 않은 정수를 반환했습니다.')
+      item.value = BigInt(item.value)
+    }
+  }
+  return ast
+}
+
+function compileProgram(files, version, asts) {
+  const program=checkProgram(files, asts)
   let lowered
   try { lowered=lowerProgram(program,version,builtinArity) }
   catch(error) {

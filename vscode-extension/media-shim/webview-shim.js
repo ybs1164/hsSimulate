@@ -30,19 +30,15 @@
     return click.call(this)
   }
 
-  // A .hs file sent from the editor: paste it into the code editor, convert.
-  function load({ text, name }) {
-    const input = document.getElementById('code-input')
-    if (!input) { setTimeout(() => load({ text, name }), 50); return }
-    document.getElementById('code-paste-mode')?.click()
-    input.value = text
-    input.dispatchEvent(new Event('input', { bubbles: true }))
-    const label = document.getElementById('code-input-label')
-    if (label && name) label.textContent = `편집 원문 · ${name}`
-    document.getElementById('code-convert')?.click()
-  }
+  // The application consumes the native parser payload as its graph input.
+  // The bridge exists only when the application is hosted by VS Code.
+  window.hsSimulateHost = { postMessage: message => vscode.postMessage(message) }
+
   window.addEventListener('message', event => {
-    if (event.data?.type === 'load') load(event.data)
+    const type = event.data?.type
+    if (type === 'sourcePending' || type === 'sourceParsed' || type === 'sourceError' || type === 'hlsResult') {
+      window.dispatchEvent(new CustomEvent('hs-simulate:host-message', { detail: event.data }))
+    }
   })
   window.addEventListener('load', () => vscode.postMessage({ type: 'ready' }))
 })()

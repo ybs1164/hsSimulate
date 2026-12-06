@@ -1,46 +1,47 @@
 // hs simulate as a VS Code webview. The web app is built into ./media
 // (npm run build:vscode at the repository root) and served unchanged; a small
-// shim (media-shim/webview-shim.js) adapts the three things a webview does
-// differently: the calculation Worker (cross-origin, so it runs from a blob),
-// downloads (saved through the extension), and loading an editor's .hs file.
+// shim adapts the calculation Worker, downloads, and the native editor bridge.
 const vscode = require('vscode')
 const path = require('path')
 const fs = require('fs')
 const crypto = require('crypto')
+const { createNativeParser } = require('./nativeParser')
+const { createSourceBridge } = require('./sourceBridge')
 
 let panel = null
 let ready = false
 let pending = null
+let bridge
+let openIntent = 0
 
 function activate(context) {
+  bridge = createSourceBridge(vscode, { send, parse: createNativeParser(vscode, context) })
   context.subscriptions.push(
     vscode.commands.registerCommand('hsSimulate.open', () => open(context)),
     vscode.commands.registerCommand('hsSimulate.openFile', async (uri) => {
-      const source = await readSource(uri)
-      if (!source) {
-        vscode.window.showWarningMessage('hs simulate: open a .hs file first.')
-        return
+      const intent = ++openIntent
+      try {
+        const doc = uri instanceof vscode.Uri ? await vscode.workspace.openTextDocument(uri) : vscode.window.activeTextEditor?.document
+        if (intent !== openIntent) return
+        if (!doc || !/\.hs$/i.test(doc.uri.path)) {
+          vscode.window.showWarningMessage('hs simulate: open a .hs file first.')
+          return
+        }
+        open(context)
+        bridge.show(doc)
+      } catch (error) {
+        if (intent === openIntent) vscode.window.showErrorMessage(`hs simulate: ${error.message}`)
       }
-      open(context)
-      send({ type: 'load', ...source })
+    }),
+    vscode.workspace.onDidChangeTextDocument(event => {
+      if (event.contentChanges.length) bridge.change(event.document)
     }),
   )
 }
 
-async function readSource(uri) {
-  if (uri instanceof vscode.Uri) {
-    const open = vscode.workspace.textDocuments.find(doc => doc.uri.toString() === uri.toString())
-    const text = open ? open.getText() : Buffer.from(await vscode.workspace.fs.readFile(uri)).toString('utf8')
-    return { text, name: path.basename(uri.fsPath) }
-  }
-  const doc = vscode.window.activeTextEditor?.document
-  if (!doc) return null
-  return { text: doc.getText(), name: path.basename(doc.fileName) }
-}
-
 function send(message) {
   if (panel && ready) panel.webview.postMessage(message)
-  else pending = message
+  else if (panel && message.type.startsWith('source')) pending = message
 }
 
 function open(context) {
@@ -63,9 +64,17 @@ function open(context) {
       if (pending) { panel.webview.postMessage(pending); pending = null }
     } else if (message?.type === 'save') {
       await save(message)
+    } else if (message?.type === 'hlsHover' || message?.type === 'hlsDefinition') {
+      await bridge.hls(message)
+    } else if (message?.type === 'detachSource' && bridge.detach(message.session)) {
+      pending = null
     }
   }, undefined, context.subscriptions)
-  panel.onDidDispose(() => { panel = null; ready = false }, undefined, context.subscriptions)
+  panel.onDidDispose(() => {
+    panel = pending = null
+    ready = false
+    bridge.reset()
+  }, undefined, context.subscriptions)
 }
 
 async function save({ name, text }) {
@@ -107,10 +116,11 @@ function html(webview, root) {
     .replace(/ crossorigin/g, '')
     .replace(/(src|href)="\.\/([^"]+)"/g, (_, attr, rel) => `${attr}="${asset(rel)}"`)
     .replace(/<head>/i, `<head>\n    <meta http-equiv="Content-Security-Policy" content="${csp}">`)
-    .replace(/<\/head>/i, `  ${head}\n  </head>`)
+    // Worker source is literal text, including dollars meaningful to replace().
+    .replace(/<\/head>/i, () => `  ${head}\n  </head>`)
     .replace(/<script /g, `<script nonce="${nonce}" `)
 }
 
-function deactivate() {}
+function deactivate() { bridge?.reset() }
 
 module.exports = { activate, deactivate }

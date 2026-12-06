@@ -6,9 +6,9 @@ export const SOURCE_FILES_STORAGE_KEY = 'hs-simulate:code-files:v1'
 
 // Transactions for one analysis document. Never sees manual-project state.
 export class SourceDocument {
-  constructor({ save = () => {}, fileMode = false } = {}) {
+  constructor({ save = () => {}, fileMode = false, compileFiles = compileSourceFiles } = {}) {
     Object.assign(this, { text: SOURCE_EXAMPLE, files: fileMode ? [] : null, viewed: null, moduleName: null,
-      revision: 0, convertedRevision: -1, evaluation: 0, document: null, selected: null, highlight: null, result: null, error: null, storageError: false, save })
+      revision: 0, convertedRevision: -1, evaluation: 0, document: null, selected: null, highlight: null, result: null, error: null, storageError: false, save, compileFiles })
   }
   get stale() { return !this.document || this.revision !== this.convertedRevision }
   get fileId() { return this.files ? this.viewed : PASTED_SOURCE_ID }
@@ -83,7 +83,7 @@ export class SourceDocument {
   }
   convert(version = (this.document?.version || 0) + 1, persist = true, preferredModule = this.moduleName) {
     try {
-      const next = this.files ? compileSourceFiles(this.files, version) : compileSource(this.draft, version)
+      const next = this.files ? this.compileFiles(this.files, version) : compileSource(this.draft, version)
       const old = this.document?.functions.find(fn => fn.id === this.selected)
       const module = next.files.find(file => file.moduleName === preferredModule) || next.files.find(file => file.id === this.fileId) || next.files[0]
       const functions = next.functions.filter(fn => fn.moduleName === module.moduleName)

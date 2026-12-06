@@ -3,4 +3,5 @@ dist/
 .capture-browser/
 .claude/worktrees/
 vscode-extension/media/
+haskell-parser/dist-newstyle/
 *.vsix
