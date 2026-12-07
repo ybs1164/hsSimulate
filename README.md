@@ -70,7 +70,7 @@ node e2e/source-modules.mjs   # 여러 .hs 모듈
 npm run build && npm run preview
 ```
 
-VS Code 확장(`vscode-extension/`)은 `npm run build:vscode`로 앱을 웹뷰에 넣고 `npm run package:vscode`로 .vsix를 만듭니다.
+VS Code 확장의 **Show Haskell File as Graph**는 열린 문서의 텍스트를 Haskell 파서에 보내고, 파서가 출력한 JSON으로 그래프를 그립니다. 함수 호출 노드를 선택하면 HLS 타입과 **정의로 이동**을 사용할 수 있습니다. [Windows 빌드와 실행 방법](vscode-extension/README.md)을 참고하세요.
 
 ## 프로젝트 구조
 

@@ -149,8 +149,8 @@ let localSerial = 0
 const newLocal = (name, span, sourceKind) => ({ id: `v${++localSerial}`, name, span, sourceKind })
 const C = {
   lit: (lit, span) => ({ c: 'lit', lit, span }),
-  local: (v, span) => ({ c: 'local', v, span }),
-  ref: (ref, span) => ({ c: 'ref', ref, span }),
+  local: (v, span, nameSpan) => ({ c: 'local', v, span, nameSpan }),
+  ref: (ref, span, nameSpan) => ({ c: 'ref', ref, span, nameSpan }),
   app: (fn, arg, span) => ({ c: 'app', fn, arg, span: span || { start: fn.span.start, end: arg.span.end } }),
   lam: (params, body, span) => ({ c: 'lam', params, body, span }),
   let: (binds, body, span) => ({ c: 'let', binds, body, span }),
@@ -166,13 +166,17 @@ const apps = (fn, args, span) => args.reduce((acc, a) => C.app(acc, a, span), fn
 const errorCall = (message, span) => C.app(C.ref(builtinRef('errorF'), span), C.lit({ type: 'string', value: message }, span), span)
 
 // ---- The program ---------------------------------------------------------------
-export function checkProgram(inputFiles) {
+export function checkProgram(inputFiles, sourceAsts = null) {
   localSerial = 0
   const files = inputFiles.map((f) => ({ ...f }))
   const parsed = new Map()
   const failIn = (file, stage, message, span) => { throw locateSourceError(new SourceError(stage, message, file.source, span || { start: 0, end: 0 }), file.id === PRELUDE_FILE.id ? null : file) }
   for (const file of files) {
-    try { parsed.set(file.id, parseHaskell(file.source)) } catch (error) { throw locateSourceError(error, file) }
+    try {
+      const ast = sourceAsts ? sourceAsts.get(file.id) : parseHaskell(file.source)
+      if (!ast) failIn(file, 'syntax', '이 파일의 구문 분석 결과가 없습니다.')
+      parsed.set(file.id, ast)
+    } catch (error) { throw locateSourceError(error, file) }
   }
   const prelude = parseHaskell(PRELUDE_SOURCE)
   const modules = new Map()
@@ -464,7 +468,7 @@ export function checkProgram(inputFiles) {
       }
       return { ref: refs[0] }
     }
-    const refExpr = (r, span) => (r.local ? C.local(r.local, span) : C.ref(r.ref, span))
+    const refExpr = (r, span, nameSpan) => (r.local ? C.local(r.local, span, nameSpan) : C.ref(r.ref, span, nameSpan))
     const varRef = (name, span) => C.ref(lookupName(name, null, span, new Map()).ref, span)
 
     // Patterns → core patterns, binding locals.
@@ -535,11 +539,11 @@ export function checkProgram(inputFiles) {
       switch (e.k) {
         case 'var': {
           const r = lookupName(e.name, e.qual, e.span, locals)
-          return refExpr(r, e.span)
+          return refExpr(r, e.span, e.nameSpan)
         }
         case 'con': {
-          if (e.name === '()' || /^\(,+\)$/.test(e.name) || e.name === '[]' || e.name === ':') return C.ref({ kind: 'con', con: preludeCon(e.name), name: e.name }, e.span)
-          return C.ref({ kind: 'con', con: constructorRef(e.name, e.qual, e.span), name: e.name }, e.span)
+          if (e.name === '()' || /^\(,+\)$/.test(e.name) || e.name === '[]' || e.name === ':') return C.ref({ kind: 'con', con: preludeCon(e.name), name: e.name }, e.span, e.nameSpan)
+          return C.ref({ kind: 'con', con: constructorRef(e.name, e.qual, e.span), name: e.name }, e.span, e.nameSpan)
         }
         case 'lit': return literal(e.lit, e.span)
         case 'paren': return expr(e.e, locals)
@@ -629,10 +633,10 @@ export function checkProgram(inputFiles) {
     }
     function opRef(op, locals) {
       if (op.con) {
-        if (op.name === ':') return C.ref({ kind: 'con', con: consInfo(), name: ':' }, op.span)
-        return C.ref({ kind: 'con', con: constructorRef(op.name, op.qual, op.span), name: op.name }, op.span)
+        if (op.name === ':') return C.ref({ kind: 'con', con: consInfo(), name: ':' }, op.span, op.nameSpan)
+        return C.ref({ kind: 'con', con: constructorRef(op.name, op.qual, op.span), name: op.name }, op.span, op.nameSpan)
       }
-      return refExpr(lookupName(op.name, op.qual, op.span, locals), op.span)
+      return refExpr(lookupName(op.name, op.qual, op.span, locals), op.span, op.nameSpan)
     }
     function infixTree(t, locals) {
       if (t.k === 'binop') return apps(opRef(t.op, locals), [infixTree(t.left, locals), infixTree(t.right, locals)], t.span)

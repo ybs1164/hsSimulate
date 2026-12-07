@@ -24,7 +24,19 @@
     "visualization"
   ],
   "main": "./extension.js",
+  "extensionKind": ["workspace"],
   "contributes": {
+    "configuration": {
+      "title": "hs simulate",
+      "properties": {
+        "hsSimulate.parserPath": {
+          "type": "string",
+          "scope": "machine",
+          "default": "",
+          "description": "Absolute path to the hs-simulate-parser executable on the extension host. Leave empty to use the bundled binary or PATH."
+        }
+      }
+    },
     "commands": [
       {
         "command": "hsSimulate.open",
